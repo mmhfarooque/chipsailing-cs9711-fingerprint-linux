@@ -222,6 +222,11 @@ fingerprint to `/etc/pam.d/gdm-password` for login only. The login screen then
 asks for the fingerprint first, so a typed password waits until that times out
 (at most 5 seconds). A fingerprint login does not unlock the GNOME keyring.
 
+**Cinnamon 6.8 and later (Linux Mint 27):** the lock screen is part of Cinnamon
+and uses `/etc/pam.d/cinnamon` instead of `cinnamon-screensaver`. It asks for the
+fingerprint first and shows the password field only when that times out, so the
+timeout for this service is at most 10 seconds, whatever you set in the GUI.
+
 **Omarchy Shell:** the installer and GUI's **Lock screen** switch configure
 `/etc/pam.d/omarchy-lock-fingerprint` when Omarchy Shell is installed or its
 password PAM service exists. This dedicated service uses `required pam_fprintd.so`

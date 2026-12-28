@@ -90,6 +90,12 @@ GNOME_FP_KEY = "enable-fingerprint-authentication"
 # Marks the pair of lines that _gdm_login_cmd() puts in gdm-password.
 GDM_LOGIN_MARK = f"{PAM_MARK} login-only"
 
+# Cinnamon 6.8+ hides the lock screen's password field until PAM asks for a
+# password, i.e. until pam_fprintd gives up, and closes the unlock dialog after
+# 30 idle seconds. Our default 30 s timeout could keep the field from ever
+# appearing, so the "cinnamon" service gets at most this many seconds.
+CINNAMON_MAX_TIMEOUT = 10
+
 
 def _pam_path(name):
     """Resolve a PAM service name to its active file: /etc/pam.d wins, else vendor."""
@@ -136,7 +142,8 @@ SERVICE_PAM_FILES = {
         "kscreenlocker_greet",   # KDE Plasma 6 (alt)
         "kde",                   # KDE generic
         "gdm-fingerprint",       # GNOME (also handles unlock)
-        "cinnamon-screensaver",  # Cinnamon (Mint)
+        "cinnamon",              # Cinnamon 6.8+ (Mint 27), lock screen built in
+        "cinnamon-screensaver",  # Cinnamon 6.6 and earlier
         "mate-screensaver",      # MATE
         "xfce4-screensaver",     # XFCE
         "light-locker",          # LightDM lock helper
@@ -551,9 +558,9 @@ def get_pam_settings():
     overrides; fall back to the distro common-auth files."""
     max_tries = 7
     timeout = 30
-    # gdm-password carries its own capped timeout, so it is not representative.
+    # These carry their own capped timeout, so they are not representative.
     managed = [p for p in _managed_pam_files()
-               if os.path.basename(p) != "gdm-password"]
+               if os.path.basename(p) not in ("gdm-password", "cinnamon")]
     for pam_file in managed + PAM_FILES:
         try:
             with open(pam_file) as f:
@@ -877,9 +884,13 @@ def pam_toggle_cmd(location, enable, max_tries=7, timeout=30):
         greeter = (_gdm_login_cmd(enable, max_tries, timeout)
                    if _login_needs_pam_line() else _greeter_fp_cmd(enable))
     ins = f"auth\\tsufficient\\tpam_fprintd.so\\t{fp_opts}\\t{PAM_MARK}"
+    cinnamon_ins = ins.replace(
+        f"timeout={int(timeout)}",
+        f"timeout={min(int(timeout), CINNAMON_MAX_TIMEOUT)}")
     return f'''set -u
 ETC={PAM_DIR}; VENDOR={VENDOR_PAM_DIR}; MARK="{PAM_MARK}"; ENABLE={en}
 INS="{ins}"
+INS_CINNAMON="{cinnamon_ins}"  # see CINNAMON_MAX_TIMEOUT
 # Native = a distro-shipped fprintd line (never one of ours, which carry MARK),
 # reachable through include/substack. Fedora puts kde-fingerprint in /etc and
 # exposes sudo's fingerprint only via system-auth, so checking the vendor dir
@@ -906,7 +917,8 @@ add_fp(){{ ensure_copy "$1"; [ -f "$ETC/$1" ] || return 0; strip_ours "$1"
   # plasmalogin has no dedicated fingerprint service, so it also gets the
   # instant-password line (pam_unix first) that install.sh writes there.
   [ "$1" = "plasmalogin" ] && extra="auth\\tsufficient\\tpam_unix.so\\ttry_first_pass likeauth nullok\\t$MARK"
-  awk -v ins="$INS" -v extra="$extra" '
+  line="$INS"; [ "$1" = "cinnamon" ] && line="$INS_CINNAMON"
+  awk -v ins="$line" -v extra="$extra" '
     {{ lines[NR]=$0
        if (!anchor && (($1=="@include" && $2 ~ /auth/) ||
                        ($1=="auth" && ($2=="include" || $2=="substack")))) anchor=NR
@@ -1911,7 +1923,8 @@ for f in "$ETC"/*; do
   [ -f "$f" ] || continue
   grep -q "$MARK" "$f" || continue
   [ "${{f##*/}}" = gdm-password ] && continue  # own timeout, see _gdm_login_cmd
-  sed -i -E 's/(pam_fprintd\\.so)[^#]*/\\1 max-tries={max_tries} timeout={timeout} /' "$f"
+  t={timeout}; [ "${{f##*/}}" = cinnamon ] && t={min(timeout, CINNAMON_MAX_TIMEOUT)}
+  sed -i -E "s/(pam_fprintd\\.so)[^#]*/\\1 max-tries={max_tries} timeout=$t /" "$f"
 done
 for cf in common-auth common-auth-pc; do
   [ -f "$ETC/$cf" ] && grep -q pam_fprintd "$ETC/$cf" && sed -i '/pam_fprintd/d' "$ETC/$cf"

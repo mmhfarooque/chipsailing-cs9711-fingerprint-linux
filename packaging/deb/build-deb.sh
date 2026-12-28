@@ -196,6 +196,9 @@ fi
 set +e
 ETC=/etc/pam.d; VENDOR=/usr/lib/pam.d; MARK="# cs9711-managed"
 INS="auth\tsufficient\tpam_fprintd.so\tmax-tries=7 timeout=30\t$MARK"
+# Cinnamon 6.8+ shows no password field until fingerprint gives up, and closes
+# the unlock dialog after 30 idle seconds, so its timeout has to be shorter.
+INS_CINNAMON="auth\tsufficient\tpam_fprintd.so\tmax-tries=7 timeout=10\t$MARK"
 # Native = a distro-shipped fprintd line (ours carry MARK). Debian and Ubuntu keep
 # gdm-fingerprint in /etc/pam.d, so both dirs count. Mirrors install.sh.
 has_vendor_fp(){ _hvf "$1" 0; }
@@ -216,7 +219,8 @@ ensure_copy(){ [ -f "$ETC/$1" ] || { [ -f "$VENDOR/$1" ] && cp -a "$VENDOR/$1" "
 # of the file, so a line we already manage is moved, keeping its options.
 add_fp(){ ensure_copy "$1"; [ -f "$ETC/$1" ] || return 0
   local line; line=$(grep "pam_fprintd\.so.*$MARK" "$ETC/$1" | head -1)
-  awk -v ins="${line:-$INS}" -v m="$MARK" '
+  [ -n "$line" ] || { line="$INS"; [ "$1" = cinnamon ] && line="$INS_CINNAMON"; }
+  awk -v ins="$line" -v m="$MARK" '
     /pam_fprintd\.so/ && index($0, m) { next }
     { lines[++n]=$0
       if (!anchor && (($1=="@include" && $2 ~ /auth/) ||
@@ -245,7 +249,7 @@ done
 # gdm-fingerprint (unlock only from GNOME 51, where fingerprint login is opt-in
 # through the GUI's Login screen switch).
 enable_loc sddm gdm-fingerprint lightdm lxdm
-enable_loc kde-fingerprint kscreenlocker kscreenlocker_greet kde gdm-fingerprint cinnamon-screensaver mate-screensaver xfce4-screensaver light-locker
+enable_loc kde-fingerprint kscreenlocker kscreenlocker_greet kde gdm-fingerprint cinnamon cinnamon-screensaver mate-screensaver xfce4-screensaver light-locker
 enable_loc sudo sudo-i
 enable_loc polkit-1 polkit-1-kde-1
 # Older versions wrote our line into gdm-password, which blocks typed passwords

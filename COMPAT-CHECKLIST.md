@@ -88,6 +88,7 @@ the community (GitHub `ddlsmurf#7`, Linux Mint forum threads `t=451286` / `t=451
 - [ ] Fedora 44 GNOME: confirm `authselect with-fingerprint` lights up the polkit password dialog (else add reversible polkit-1 stanza)
 - [ ] Ubuntu 26.04 GNOME: verify gdm-password / gdm-fingerprint
 - [ ] Mint: verify driver registers with **Fingwit** + Cinnamon screensaver/lightdm
+- [ ] Mint 27 / Cinnamon 6.8+ (`/etc/pam.d/cinnamon`): lock screen unlocks by touch; without a touch, the password field appears within about 10 s and the password works
 - [ ] openSUSE: `common-auth-pc`
 
 ### E. Runtime / detection

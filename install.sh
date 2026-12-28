@@ -174,6 +174,9 @@ configure_pam() {
 set -u
 ETC=/etc/pam.d; VENDOR=/usr/lib/pam.d; MARK="# cs9711-managed"
 INS="auth\tsufficient\tpam_fprintd.so\tmax-tries=7 timeout=30\t$MARK"
+# Cinnamon 6.8+ shows no password field until fingerprint gives up, and closes
+# the unlock dialog after 30 idle seconds, so its timeout has to be shorter.
+INS_CINNAMON="auth\tsufficient\tpam_fprintd.so\tmax-tries=7 timeout=10\t$MARK"
 # Native = a distro-shipped fprintd line (not one of ours — those carry MARK),
 # reachable from the service's own stack INCLUDING include/substack targets.
 # Two measurements on Fedora 44 forced this (2026-08-08):
@@ -206,7 +209,8 @@ ensure_copy(){ [ -f "$ETC/$1" ] || { [ -f "$VENDOR/$1" ] && cp -a "$VENDOR/$1" "
 # Anchors handled: auth include/substack <common stack> (openSUSE, Fedora,
 # Arch) and Debian/Ubuntu's @include common-auth.
 add_fp(){ ensure_copy "$1"; [ -f "$ETC/$1" ] || return 0; grep -q "$MARK" "$ETC/$1" && return 0
-  awk -v ins="$INS" '
+  local line="$INS"; [ "$1" = cinnamon ] && line="$INS_CINNAMON"
+  awk -v ins="$line" '
     { lines[NR]=$0
       if (!anchor && (($1=="@include" && $2 ~ /auth/) ||
                       ($1=="auth" && ($2=="include" || $2=="substack")))) anchor=NR
@@ -314,7 +318,7 @@ if [ -f "$ETC/omarchy-lock-password" ] || command -v omarchy-shell >/dev/null 2>
     chmod 644 "$ETC/omarchy-lock-fingerprint"
   fi
 else
-  enable_loc kde-fingerprint kscreenlocker kscreenlocker_greet kde gdm-fingerprint cinnamon-screensaver mate-screensaver xfce4-screensaver light-locker
+  enable_loc kde-fingerprint kscreenlocker kscreenlocker_greet kde gdm-fingerprint cinnamon cinnamon-screensaver mate-screensaver xfce4-screensaver light-locker
 fi
 enable_loc sudo sudo-i
 enable_loc polkit-1 polkit-1-kde-1

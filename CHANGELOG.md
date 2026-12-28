@@ -7,6 +7,14 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [2.3.3] - 2026-12-29
+
+**The Lock screen switch works on Linux Mint 27 and other systems with Cinnamon 6.8 or later.**
+
+### Fixed
+- **Fingerprint unlock can be turned on for Cinnamon's new lock screen** (reported by @Albion2402, upstream issue #16). Since 6.8 the lock screen is part of Cinnamon and uses the PAM service `cinnamon`, which the GUI, `install.sh` and the `.deb` did not know, so the switch went straight back to Off.
+- On that lock screen the fingerprint timeout is at most 10 seconds, whatever is set in the GUI, because the password field only appears once it runs out.
+
 ## [2.3.2] - 2026-12-23
 
 **Packages are built when you ask for them, for the version you pick.**
