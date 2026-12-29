@@ -3,7 +3,7 @@ Version:        2.3.2
 Release:        1%{?dist}
 Summary:        Chipsailing CS9711 USB fingerprint scanner driver for Linux
 License:        LGPL-2.1-or-later AND MIT
-URL:            https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux
+URL:            https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux
 Source0:        %{name}-%{version}.tar.gz
 
 # meson installs the full libfprint tree (headers, pkgconfig, gir); we only
@@ -105,7 +105,7 @@ fi
 if ! is_ours; then
     echo "  WARNING: the system still resolves $(resolved) rather than the"
     echo "           packaged driver in $LIBDIR. Fingerprint will not work."
-    echo "           https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/issues"
+    echo "           https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues"
 fi
 
 systemctl restart fprintd 2>/dev/null || true

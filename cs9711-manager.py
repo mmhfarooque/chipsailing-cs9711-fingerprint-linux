@@ -25,9 +25,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
 
 APP_ID = "com.github.mmhfarooque.cs9711-manager"
-APP_AUTHOR = "Gavin Graham"
-ORIGINAL_AUTHOR = "Mahmud Farooque"
-PROJECT_URL = "https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux"
+APP_AUTHOR = "Mahmud Farooque"
+CONTRIBUTORS = ["Gavin Graham"]
+PROJECT_URL = "https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux"
 USB_IDS = {"2541:0236", "2541:9711"}
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DRIVER_DIR = os.path.join(SCRIPT_DIR, "libfprint-CS9711")
@@ -2406,14 +2406,11 @@ true''')
             application_name="CS9711 Fingerprint Manager",
             application_icon="cs9711-manager",  # assets/cs9711-manager.svg
             version=APP_VERSION,
-            developer_name=(
-                f"Version {APP_VERSION} by {APP_AUTHOR}\n"
-                f"Originally developed by {ORIGINAL_AUTHOR}"
-            ),
+            developer_name=APP_AUTHOR,
             license_type=Gtk.License.MIT_X11,
             website=PROJECT_URL,
             issue_url=f"{PROJECT_URL}/issues",
-            copyright=f"© 2026 {ORIGINAL_AUTHOR}",
+            copyright=f"© 2026 {APP_AUTHOR}",
             comments=(
                 "Driver installer and manager for the Chipsailing CS9711 "
                 "fingerprint scanner (USB 2541:0236) on Linux.\n\n"
@@ -2423,8 +2420,8 @@ true''')
             ),
         )
         def links(d):
-            d.add_credit_section(f"Version {APP_VERSION}", [APP_AUTHOR])
-            d.add_credit_section("Original author", [ORIGINAL_AUTHOR])
+            d.add_credit_section("Author", [APP_AUTHOR])
+            d.add_credit_section("Contributors", CONTRIBUTORS)
             d.add_link("Report an issue", f"{PROJECT_URL}/issues")
             d.add_link("Upstream driver", "https://github.com/archeYR/libfprint-CS9711")
 

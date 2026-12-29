@@ -136,7 +136,7 @@ Architecture: $ARCH
 Depends: fprintd, libpam-fprintd, $LIB_DEPENDS
 Installed-Size: $INSTALLED_SIZE
 Maintainer: Mahmud Farooque <farooque7@gmail.com>
-Homepage: https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux
+Homepage: https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux
 Description: Chipsailing CS9711 USB fingerprint scanner driver for Linux
  Patched libfprint with support for the Chipsailing CS9711 fingerprint
  scanner (USB ID: 2541:0236). Includes a 1500ms retry delay patch for
@@ -182,7 +182,7 @@ if ! is_ours; then
     echo "  WARNING: the system still resolves $(resolved)"
     echo "           rather than the patched driver in $LIBDIR."
     echo "           Fingerprint will not work. Please report this:"
-    echo "           https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/issues"
+    echo "           https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues"
 fi
 
 # Restart fprintd to pick up the new driver

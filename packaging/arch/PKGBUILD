@@ -1,7 +1,7 @@
 # Maintainer: Mahmud Farooque <farooque7@gmail.com>
 # Chipsailing CS9711 USB fingerprint scanner driver (USB ID: 2541:0236)
 # Patched libfprint with 1500ms retry delay for human-friendly scanning
-# Changelog: https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/blob/main/CHANGELOG.md
+# Changelog: https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/blob/main/CHANGELOG.md
 
 pkgname=cs9711-fingerprint
 # Keep in step with the repo VERSION file. build-arch.sh rewrites this line from
@@ -12,7 +12,7 @@ pkgver=2.3.2
 pkgrel=1
 pkgdesc="Chipsailing CS9711 USB fingerprint scanner driver with 1500ms retry patch and GTK4 GUI manager"
 arch=('x86_64' 'aarch64')
-url="https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux"
+url="https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux"
 license=('LGPL-2.1-or-later')
 depends=('glib2' 'libgusb' 'opencv')
 

@@ -71,7 +71,7 @@ The installer auto-detects your distro and uses the right package manager.
 > `./uninstall.sh` fully restores your stock `libfprint`.
 
 ```bash
-git clone https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux.git
+git clone https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux.git
 cd chipsailing-cs9711-fingerprint-linux
 chmod +x install.sh setup-gui.sh
 ./install.sh
@@ -99,7 +99,7 @@ fprintd-verify -f any   # test it
 For the full experience — driver install, enrollment, and graphical manager:
 
 ```bash
-git clone https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux.git
+git clone https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux.git
 cd chipsailing-cs9711-fingerprint-linux
 chmod +x install.sh setup-gui.sh
 
@@ -121,7 +121,7 @@ After setup, you can manage everything from the GUI — enrollment, retry delay,
 
 ## Install via .deb Package (Ubuntu / Debian / Mint / Pop!_OS)
 
-Pre-built `.deb` packages are available in [Releases](https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/releases). They are built for Ubuntu 24.04, 26.04 and 26.10, and Debian 13. Pick the one for your release: each is built against that release's OpenCV and will not install on another. Linux Mint 22 uses the Ubuntu 24.04 package.
+Pre-built `.deb` packages are available in [Releases](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/releases). They are built for Ubuntu 24.04, 26.04 and 26.10, and Debian 13. Pick the one for your release: each is built against that release's OpenCV and will not install on another. Linux Mint 22 uses the Ubuntu 24.04 package.
 
 Or build your own:
 
@@ -143,7 +143,7 @@ Remove: `sudo apt remove cs9711-fingerprint`
 
 ## Install via RPM (Fedora / RHEL / openSUSE)
 
-Pre-built `.rpm` packages for Fedora 44 and 45 and openSUSE Tumbleweed are in [Releases](https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/releases) too. To build your own:
+Pre-built `.rpm` packages for Fedora 44 and 45 and openSUSE Tumbleweed are in [Releases](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/releases) too. To build your own:
 
 ```bash
 # Build the RPM
@@ -383,8 +383,8 @@ Without `-f any`, `fprintd-verify` checks only the first finger it lists. Login 
 ## Credits
 
 - **Community driver:** [archeYR/libfprint-CS9711](https://github.com/archeYR/libfprint-CS9711) (maintained fork, originally by [ddlsmurf](https://github.com/ddlsmurf))
-- **Original installer and GUI, retry delay patch & Linux integration:** Mahmud Farooque ([mmhfarooque](https://github.com/mmhfarooque))
-- **This version:** Gavin Graham ([gavindi](https://github.com/gavindi))
+- **Installer and GUI, retry delay patch & Linux integration:** Mahmud Farooque ([mmhfarooque](https://github.com/mmhfarooque))
+- **Contributor (GUI, PAM and packaging work since 2.2.6):** Gavin Graham ([gavindi](https://github.com/gavindi))
 - **Finger grid design:** based on [fingwit](https://github.com/xapp-project/fingwit)
 
 > **Installer vs driver:** this repo is the *installer / setup* layer. The driver and its fingerprint **matching** (e.g. `verify-no-match`) live upstream in [archeYR/libfprint-CS9711](https://github.com/archeYR/libfprint-CS9711) — report matching/driver issues there. After installing, **re-enroll** for a clean template: `fprintd-delete $(whoami) && fprintd-enroll`.

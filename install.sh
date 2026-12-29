@@ -540,7 +540,7 @@ else
     echo "       Fingerprint will NOT work in this state. Please report this with:"
     echo "         ldconfig -p | grep libfprint"
     echo "         ls -la $INSTALLED_DIR/libfprint*"
-    echo "       https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/issues"
+    echo "       https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues"
     exit 1
 fi
 
@@ -646,7 +646,7 @@ else
     echo "         ldd \$(ldconfig -p | awk '/libfprint-2\\.so\\.2 /{print \$NF; exit}')"
     echo "         fprintd-list \$(whoami)"
     echo "         tail -40 $LOG_FILE"
-    echo "       https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux/issues"
+    echo "       https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues"
     exit 1
 fi
 echo ""
