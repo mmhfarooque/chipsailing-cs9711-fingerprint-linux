@@ -244,6 +244,18 @@ Defaults:
 
 “Apply PAM Settings” in the GUI re-stamps these options onto every location that is currently enabled.
 
+## openSUSE: Fingerprint for sudo and Admin Prompts
+
+openSUSE Tumbleweed sets `Defaults targetpw`, so `sudo` and admin pop-ups ask for **root's** password and check **root's** fingerprints. Your own fingerprint is never tried there, although login and lock screen work. The installer offers to fix this, or run it yourself:
+
+```bash
+./helpers/opensuse-sudo.sh           # enable, then log out and back in
+./helpers/opensuse-sudo.sh --check   # show the current state
+./helpers/opensuse-sudo.sh --undo    # go back to the openSUSE default
+```
+
+(Tested on Tumbleweed; not yet on Leap.) It installs openSUSE's own `sudo-policy-wheel-auth-self` package and adds you to the `wheel` group. **This changes who can become root:** your own password or fingerprint is then enough, as on Ubuntu or Fedora, and `sudo` no longer accepts root's password from you.
+
 ## What It Enables
 
 - Lock screen unlock via fingerprint

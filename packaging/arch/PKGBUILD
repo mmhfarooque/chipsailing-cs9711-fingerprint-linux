@@ -24,7 +24,7 @@ optdepends=('fprintd: fingerprint enrollment and verification'
             'python-gobject: GUI manager'
             'gtk4: GUI manager'
             'libadwaita: GUI manager')
-makedepends=('git' 'meson' 'ninja' 'pixman' 'cairo' 'openssl'
+makedepends=('git' 'glib2-devel' 'meson' 'ninja' 'pixman' 'cairo' 'openssl'
              'doctest' 'gobject-introspection')
 source=("git+https://github.com/archeYR/libfprint-CS9711.git")
 sha256sums=('SKIP')

@@ -654,6 +654,23 @@ echo ""
 # ---- Step 7: Configure PAM ----
 echo "[7/8] Configuring PAM for fingerprint auth..."
 configure_pam
+# openSUSE's sudo and polkit authenticate root (targetpw), so the user's
+# fingerprint is never consulted there. Fixing it changes who can become root,
+# so ask, and never do it unattended.
+if [ "$PKG_FAMILY" = "zypper" ] && [ "$(id -u)" -ne 0 ] \
+   && ! "$SCRIPT_DIR/helpers/opensuse-sudo.sh" --check >/dev/null 2>&1; then
+    warn "openSUSE asks for ROOT's password in sudo and admin prompts, so your"
+    echo "       fingerprint does not work there yet. The fix lets you use your own"
+    echo "       password or fingerprint (installs sudo-policy-wheel-auth-self and"
+    echo "       adds you to the 'wheel' group)."
+    REPLY=n
+    if [ -t 0 ]; then read -p "  Enable it now? [y/N] " -n 1 -r || true; echo; fi
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        "$SCRIPT_DIR/helpers/opensuse-sudo.sh" || warn "Not enabled — see the message above"
+    else
+        info "To enable it later: ./helpers/opensuse-sudo.sh"
+    fi
+fi
 echo ""
 
 # ---- Step 8: Install GUI Manager ----
