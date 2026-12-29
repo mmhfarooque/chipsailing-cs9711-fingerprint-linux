@@ -139,6 +139,11 @@ systemctl restart fprintd 2>/dev/null || true
 - Version sync with the project release; the 2.3.3 changes are in the GUI,
   install.sh, the .deb and the Arch package
 
+* Tue Dec 29 2026 Mahmud Farooque <farooque7@gmail.com> - 2.3.0-1
+- openSUSE: opt-in helper for fingerprint in sudo and admin prompts
+- Omarchy Shell lock-screen support; installer no longer stops silently on an
+  unreadable directory in /usr/local; Arch package replaces stock libfprint
+
 * Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.3.2-1
 - build-rpm.sh always builds in ~/rpmbuild, where it puts the sources
 

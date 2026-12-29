@@ -9,15 +9,29 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.3.3] - 2026-12-29
 
-**The Lock screen switch works on Linux Mint 27 and other systems with Cinnamon 6.8 or later, and openSUSE can use fingerprint for `sudo`.**
+**The Lock screen switch works on Linux Mint 27 and other systems with Cinnamon 6.8 or later.**
+
+### Fixed
+- **Fingerprint unlock can be turned on for Cinnamon's new lock screen** (reported by @Albion2402, issue #16). Since 6.8 the lock screen is part of Cinnamon and uses the PAM service `cinnamon`, which the GUI, `install.sh` and the `.deb` did not know, so the switch went straight back to Off.
+- On that lock screen the fingerprint timeout is at most 10 seconds, whatever is set in the GUI, because the password field only appears once it runs out.
+
+## [2.3.0] - 2026-12-29
+
+**openSUSE `sudo`, Omarchy Shell, and three community fixes.** Install-tested in clean VMs of openSUSE Tumbleweed, Fedora 45, Ubuntu 26.04 and Arch (without a scanner attached).
+
 
 ### Added
 - **openSUSE: fingerprint for `sudo` and admin prompts.** openSUSE authenticates root there (`Defaults targetpw`), so the user's fingerprint was never tried. New opt-in `helpers/opensuse-sudo.sh` (with `--check` and `--undo`) sets up the distro's `sudo-policy-wheel-auth-self`, and `install.sh` offers it.
+- Omarchy Shell lock-screen support, by @kazuhidet (#13).
 
 ### Fixed
-- The Arch package builds on a clean system (`glib2-devel` was missing from `makedepends`).
-- **Fingerprint unlock can be turned on for Cinnamon's new lock screen** (reported by @Albion2402, issue #16). Since 6.8 the lock screen is part of Cinnamon and uses the PAM service `cinnamon`, which the GUI, `install.sh` and the `.deb` did not know, so the switch went straight back to Off.
-- On that lock screen the fingerprint timeout is at most 10 seconds, whatever is set in the GUI, because the password field only appears once it runs out.
+- `install.sh` / `reinstall.sh` no longer stop silently before installing the update guard when `/usr/local` contains an unreadable directory, by @popy2k14 (#4, issue #3).
+- The Arch package replaces the stock `libfprint` instead of conflicting with it, by @thankarezos (#10), and builds on a clean system (`glib2-devel` was missing from `makedepends`).
+
+### Known issue
+- **The `.deb` places fingerprint too early in the login files on Debian/Ubuntu** (reported and fixed by @gavindi in their fork). A successful touch can skip the disabled-login (`pam_nologin`) and root checks of the display manager. This release therefore shipped without packages. Fixed in 2.3.3.
+
+> Versions 2.2.6 to 2.3.2 dated 2026-11-02 to 2026-12-23 below were released on [@gavindi's fork](https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux) and reach this repository with 2.3.3. The fork's 2.3.0 is a different release from the 2.3.0 above.
 
 ## [2.3.2] - 2026-12-23
 
@@ -43,7 +57,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - **The `.deb` declares the libraries the driver needs, including OpenCV.** Before, it could be installed on a system without the right OpenCV version, where the driver does not load.
 
-## [2.3.0] - 2026-12-23
+## [2.3.0 (fork)] - 2026-12-23
 
 **Choose fingers from a grid that shows which ones are enrolled, and delete them one at a time.**
 
