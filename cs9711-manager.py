@@ -26,6 +26,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
 
 APP_ID = "com.github.mmhfarooque.cs9711-manager"
 APP_AUTHOR = "Mahmud Farooque"
+APP_AUTHOR_EMAIL = "farooque7@gmail.com"
+AUTHOR_URL = "https://github.com/mmhfarooque"
 CONTRIBUTORS = ["Gavin Graham"]
 PROJECT_URL = "https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux"
 USB_IDS = {"2541:0236", "2541:9711"}
@@ -942,7 +944,7 @@ shadow_nofp(){{ [ -f "$VENDOR/$1" ] || return 0
   mv "$ETC/$1.tmp" "$ETC/$1"; chmod 644 "$ETC/$1"; }}
 # Overrides written before 2.2.8 dropped that line outright; rewrite them.
 for s in gdm-fingerprint kde-fingerprint; do
-  grep -qxF "$MARK" "$ETC/$s" 2>/dev/null && ! grep -q pam_deny "$ETC/$s" && shadow_nofp "$s"
+  grep -qxF "$MARK" "$ETC/$s" 2>/dev/null && ! grep -qE '^-?auth.*pam_deny' "$ETC/$s" && shadow_nofp "$s"
 done
 # Self-heal: per-service files are the source of truth, so any leftover *global*
 # fprintd in common-auth (from an older global setup) must go, or "off" wouldn't
@@ -1091,6 +1093,7 @@ class CS9711Window(Adw.ApplicationWindow):
                                  hexpand=True, valign=Gtk.Align.START)
         self.columns.append(self.col_left)
         self.columns.append(self.col_right)
+        self.build_footer(page)
 
         # Left column is the workflow you came for: does it work → enrol a
         # finger → tune how hard it tries. Right column is configuration and
@@ -1193,6 +1196,35 @@ class CS9711Window(Adw.ApplicationWindow):
     # ========================================================================
     # Status Section
     # ========================================================================
+
+    def build_footer(self, parent):
+        """Full-width credit line under both columns.
+
+        Pango markup links; GTK opens them via the default handler, so no
+        signal wiring is needed. Ampersands are spelled out — markup would
+        need them escaped and it reads better as a word here anyway.
+        """
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL,
+                            margin_top=14, margin_bottom=10)
+        sep.add_css_class("dim-label")
+        parent.append(sep)
+
+        credit = Gtk.Label(use_markup=True, justify=Gtk.Justification.CENTER,
+                           wrap=True, css_classes=["dim-label", "caption"])
+        credit.set_markup(
+            f'Developed by <a href="{AUTHOR_URL}">{APP_AUTHOR}</a>'
+            f'  ·  <a href="mailto:{APP_AUTHOR_EMAIL}">{APP_AUTHOR_EMAIL}</a>'
+            f'  ·  <a href="{PROJECT_URL}">Source and issues on GitHub</a>'
+        )
+        parent.append(credit)
+
+        licence = Gtk.Label(
+            label=(f"CS9711 Fingerprint Manager v{APP_VERSION} — MIT licensed. "
+                   "Driver: archeYR/libfprint-CS9711, LGPL-2.1-or-later."),
+            justify=Gtk.Justification.CENTER, wrap=True,
+            css_classes=["dim-label", "caption"], margin_top=2,
+        )
+        parent.append(licence)
 
     def build_status_section(self, parent):
         """Hero card: one glance answers whether fingerprint works right now.

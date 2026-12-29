@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - **Fingerprint unlock can be turned on for Cinnamon's new lock screen** (reported by @Albion2402, issue #16). Since 6.8 the lock screen is part of Cinnamon and uses the PAM service `cinnamon`, which the GUI, `install.sh` and the `.deb` did not know, so the switch went straight back to Off.
 - On that lock screen the fingerprint timeout is at most 10 seconds, whatever is set in the GUI, because the password field only appears once it runs out.
+- Fingerprint-only KDE logins left without a credential check by the old off switch are now repaired; the repair skipped `kde-fingerprint` because its session section also names `pam_deny`.
 
 ## [2.3.0] - 2026-12-29
 
