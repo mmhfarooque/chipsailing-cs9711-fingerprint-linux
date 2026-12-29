@@ -7,6 +7,16 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **openSUSE: fingerprint for `sudo` and admin prompts.** openSUSE authenticates root there (`Defaults targetpw`), so the user's fingerprint was never tried. New opt-in `helpers/opensuse-sudo.sh` (with `--check` and `--undo`) sets up the distro's `sudo-policy-wheel-auth-self`, and `install.sh` offers it.
+- Omarchy Shell lock-screen support, by @kazuhidet (#13).
+
+### Fixed
+- `install.sh` / `reinstall.sh` no longer stop silently before installing the update guard when `/usr/local` contains an unreadable directory, by @popy2k14 (#4, issue #3).
+- The Arch package replaces the stock `libfprint` instead of conflicting with it, by @thankarezos (#10), and builds on a clean system (`glib2-devel` was missing from `makedepends`).
+
 ## [2.2.5] - 2026-08-08
 
 **Fedora, measured for the first time on real (virtual) hardware — two silent-failure modes fixed.**
