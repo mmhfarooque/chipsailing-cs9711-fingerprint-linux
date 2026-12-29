@@ -1,0 +1,207 @@
+# Builds the .deb and .rpm packages for a version tag and attaches them to a
+# draft GitHub release. Publishing the draft is left to a person.
+#
+# Runs only when started by hand: Actions > Packages > Run workflow, then pick
+# the version under "Use workflow from" > Tags. GitHub runs the copy of this file
+# in that tag, so tags older than this file cannot be built.
+name: Packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref_name }}
+
+env:
+  TAG: ${{ github.ref_name }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Check the tag against VERSION
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Check that a tag was picked
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" != tag ]; then
+            echo "::error::'$TAG' is a $REF_TYPE. Run the workflow again and pick a version under 'Use workflow from' > Tags."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      # The packages take their version from these files, not from the tag. The
+      # 2.2.10 tag shipped with 2.2.9 in all three, so refuse a mismatch.
+      - id: check
+        run: |
+          want="${TAG#v}"
+          fail=0
+          check() {
+            if [ "$2" = "$want" ]; then
+              echo "$1: $2"
+            else
+              echo "::error file=$1::Tag $TAG needs version $want, but $1 has '$2'"
+              fail=1
+            fi
+          }
+          check VERSION "$(tr -d '[:space:]' < VERSION)"
+          check packaging/rpm/cs9711-fingerprint.spec \
+            "$(awk '/^Version:/ {print $2}' packaging/rpm/cs9711-fingerprint.spec)"
+          check packaging/arch/PKGBUILD \
+            "$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
+          echo "version=$want" >> "$GITHUB_OUTPUT"
+          exit "$fail"
+
+  # The driver links against the distro's OpenCV, whose library names change
+  # between releases, so each distro release needs its own package.
+  deb:
+    name: deb (${{ matrix.image }})
+    needs: version
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'ubuntu:26.04', 'ubuntu:26.10', 'debian:13']
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates dpkg-dev git meson ninja-build \
+            libfprint-2-dev libglib2.0-dev libgusb-dev libpixman-1-dev \
+            libcairo2-dev libssl-dev libopencv-dev doctest-dev \
+            gobject-introspection libgirepository1.0-dev
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Build
+        run: |
+          bash packaging/deb/build-deb.sh
+          mkdir dist
+          mv "cs9711-fingerprint_${VERSION}_amd64.deb" \
+            "dist/cs9711-fingerprint_${VERSION}_amd64_${IMAGE/:/-}.deb"
+      - name: Check that it installs and loads
+        run: |
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --field dist/*.deb Depends | grep -q libopencv
+          apt-get install -y --no-install-recommends ./dist/*.deb
+          lib=$(ldconfig -p | awk '/libfprint-2\.so\.2 / && !n++ {print $NF}')
+          echo "The linker resolves libfprint to $lib"
+          grep -aq cs9711 "$lib"
+          ! ldd "$lib" | grep 'not found'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb-${{ strategy.job-index }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  rpm:
+    name: rpm (${{ matrix.image }})
+    needs: version
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['fedora:44', 'fedora:45', 'opensuse/tumbleweed']
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Install packaging tools
+        run: |
+          tools=(findutils gawk git gzip rpm-build tar)
+          if command -v dnf; then
+            dnf install -y "${tools[@]}"
+          else
+            zypper -n refresh
+            zypper -n install "${tools[@]}"
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Install build dependencies from the spec
+        run: |
+          mapfile -t deps < <(rpmspec -q --buildrequires packaging/rpm/cs9711-fingerprint.spec)
+          if command -v dnf; then
+            dnf install -y "${deps[@]}"
+          else
+            zypper -n install "${deps[@]}"
+          fi
+      - name: Build
+        run: |
+          bash packaging/rpm/build-rpm.sh
+          mkdir dist
+          find "$HOME/rpmbuild/RPMS" -name "cs9711-fingerprint-${VERSION}-*.rpm" \
+            ! -name '*-debuginfo-*' ! -name '*-debugsource-*' -exec mv -t dist {} +
+          # Fedora puts .fcNN in the name; openSUSE adds nothing.
+          if command -v zypper; then
+            for f in dist/*.x86_64.rpm; do
+              mv "$f" "${f%.x86_64.rpm}.tumbleweed.x86_64.rpm"
+            done
+          fi
+          ls -l dist
+      - name: Check that it installs and loads
+        run: |
+          rpm -qp --requires dist/*.rpm | grep libopencv
+          if command -v dnf; then
+            dnf install -y --nogpgcheck ./dist/*.rpm
+          else
+            zypper -n install --allow-unsigned-rpm ./dist/*.rpm
+          fi
+          lib=$(ldconfig -p | awk '/libfprint-2\.so\.2 / && !n++ {print $NF}')
+          echo "The linker resolves libfprint to $lib"
+          grep -aq cs9711 "$lib"
+          ! ldd "$lib" | grep 'not found'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm-${{ strategy.job-index }}
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: [version, deb, rpm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach the packages
+        run: |
+          (cd dist && sha256sum -- *.deb *.rpm > SHA256SUMS && cat SHA256SUMS)
+          # This version's section of the changelog, without its heading
+          awk -v head="## [$VERSION]" '
+            index($0, head) == 1 { on = 1; next }
+            /^## \[/ { on = 0 }
+            on' CHANGELOG.md > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --draft \
+              --title "$VERSION" --notes-file notes.md
+          fi

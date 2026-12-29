@@ -1,12 +1,21 @@
 # Chipsailing CS9711 Fingerprint Scanner — Linux Driver Installer
 
-**Current version: 2.3.0** (29 December 2026) · [What's new](#whats-new-in-v230) · [Full changelog](CHANGELOG.md)
+**Current version: 2.3.3** (29 December 2026) · [What's new](#whats-new-in-v233) · [Full changelog](CHANGELOG.md)
 
 One-command installer for the **Chipsailing CS9711** USB fingerprint scanner on Linux.
 
 Stock `libfprint` does **not** support this chip. This project automates the entire setup: detecting your distro, installing dependencies, cloning the community driver, applying patches, building, installing, and configuring PAM — so your fingerprint works for login, lock screen, and sudo.
 
-## What's New in v2.3.0
+## What's New in v2.3.3
+
+By [@gavindi](https://github.com/gavindi) (#17):
+
+- **Login security:** the `.deb` puts fingerprint after the disabled-login and root checks, and switching fingerprint off in the GUI no longer leaves a fingerprint-only login without a credential check.
+- **GUI:** finger grid, delete a single finger, and an image that fills in as you enroll.
+- **Lock screen:** works on Cinnamon 6.8 and later (Linux Mint 27).
+
+### Also new since v2.3.0
+
 
 - **openSUSE:** fingerprint can now work for `sudo` and admin prompts, with [one opt-in command](#opensuse-fingerprint-for-sudo-and-admin-prompts).
 - **Omarchy Shell:** lock-screen support, by [@kazuhidet](https://github.com/kazuhidet) (#13).
@@ -109,7 +118,7 @@ Then enroll your fingerprint:
 
 ```bash
 fprintd-enroll          # 15 touches required
-fprintd-verify          # test it
+fprintd-verify -f any   # test it
 ```
 
 ## Complete Setup (Driver + GUI)
@@ -126,7 +135,7 @@ chmod +x install.sh setup-gui.sh
 
 # Step 2: Enroll your fingerprint (15 touches)
 fprintd-enroll
-fprintd-verify
+fprintd-verify -f any
 
 # Step 3: Install GUI manager (adds desktop shortcut)
 ./setup-gui.sh
@@ -139,13 +148,15 @@ After setup, you can manage everything from the GUI — enrollment, retry delay,
 
 ## Install via .deb Package (Ubuntu / Debian / Mint / Pop!_OS)
 
-> ⚠️ **Use `./install.sh` instead for now.** The `.deb` (v2.2.4 and earlier, or built from this repo) places fingerprint too early in the login files, so a successful touch can skip the disabled-login and root checks. A fix is planned; v2.3.0 ships without packages. If you installed the `.deb`: `sudo apt remove cs9711-fingerprint`, delete the `# cs9711-managed` lines in `/etc/pam.d/`, then run `./install.sh`.
+> ⚠️ **Do not use the `.deb` from v2.2.4 or earlier.** It places fingerprint too early in the login files, so a successful touch can skip the disabled-login and root checks. Installing the 2.3.3 `.deb` or later moves the line to the right place.
 
-To build your own:
+Pre-built `.deb` packages are available in [Releases](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/releases). They are built for Ubuntu 24.04, 26.04 and 26.10, and Debian 13. Pick the one for your release: each is built against that release's OpenCV and will not install on another. Linux Mint 22 uses the Ubuntu 24.04 package.
+
+Or build your own:
 
 ```bash
 # Install build dependencies first
-sudo apt install -y git meson ninja-build libfprint-2-dev libglib2.0-dev \
+sudo apt install -y git dpkg-dev meson ninja-build libfprint-2-dev libglib2.0-dev \
   libgusb-dev libpixman-1-dev libcairo2-dev libssl-dev libopencv-dev \
   doctest-dev gobject-introspection libgirepository1.0-dev fprintd libpam-fprintd
 
@@ -161,16 +172,18 @@ Remove: `sudo apt remove cs9711-fingerprint`
 
 ## Install via RPM (Fedora / RHEL / openSUSE)
 
+Pre-built `.rpm` packages for Fedora 44 and 45 and openSUSE Tumbleweed are in [Releases](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/releases) too. To build your own:
+
 ```bash
 # Build the RPM
 chmod +x packaging/rpm/build-rpm.sh
 ./packaging/rpm/build-rpm.sh
 
 # Install (Fedora/RHEL)
-sudo dnf install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-2.*.rpm
+sudo dnf install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-*.rpm
 
 # Install (openSUSE)
-sudo zypper install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-2.*.rpm
+sudo zypper install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-*.rpm
 ```
 
 ## Install via PKGBUILD (Arch / Manjaro / EndeavourOS)
@@ -217,11 +230,31 @@ This project patches `CS9711_DEFAULT_RESET_SLEEP` from `250` to `1500` (millisec
 
 The patch is in `patches/cs9711-retry-delay-1500ms.patch`.
 
+## Scan Cancellation Fix (from upstream testing)
+
+`patches/cs9711-scan-cancel-cleanup.patch` is upstream commit [`256ad3d`](https://github.com/archeYR/libfprint-CS9711/commit/256ad3d70d13e4d6949f09e5018602b352d8f82f) ("Fix CS9711 scan cancellation cleanup"), which so far exists only on the driver's `cs9711-rebase-testing` branch. Cancelling a scan used to surface as a read failure; with the fix the scan state machine completes cleanly, deactivation waits for a running scan, and the post-scan command is only sent when a scan actually started. Every build path (`install.sh`, `reinstall.sh`, the .deb, Arch and RPM packages) applies it on top of the default `cs9711-rebase` branch, after the retry-delay patch, via `helpers/scan-cancel-patch.sh`. It is non-fatal — if a future upstream change stops it applying, the build continues without it and prints a warning — and it becomes a no-op automatically once upstream merges the fix into `cs9711-rebase`.
+
 ## PAM Configuration
 
 Since v2.0.2, fingerprint is wired **per service**, not globally: each auth location (login screen, lock screen, `sudo`, polkit) gets the `pam_fprintd` line in its **own** PAM service file, tagged `# cs9711-managed`, and the GUI's four switches control them independently. Nothing is ever written to the shared `common-auth`/`system-auth` stack — which also means the tool works the same on **Arch/CachyOS**, where `/etc/pam.d/common-auth` does not exist at all (v2.1.0 fixed “Apply PAM Settings” accordingly, issue #1).
 
 For shared password/fingerprint services, the line is only ever added as `sufficient`, with the full vendor stack preserved — **password authentication can never be locked out**, and every change is reversible (toggling off removes only the managed line/override).
+
+**GNOME on Ubuntu/Debian:** the login and lock screens share one PAM service, so
+the GUI switches them through GNOME's own fingerprint setting instead. **Login
+screen** applies to all users, from the next time the login screen starts;
+**Lock screen** applies to the current user only.
+
+GNOME 51 and later no longer offer fingerprint on the login screen, only on the
+lock screen. There, the **Login screen** switch is off by default and adds
+fingerprint to `/etc/pam.d/gdm-password` for login only. The login screen then
+asks for the fingerprint first, so a typed password waits until that times out
+(at most 5 seconds). A fingerprint login does not unlock the GNOME keyring.
+
+**Cinnamon 6.8 and later (Linux Mint 27):** the lock screen is part of Cinnamon
+and uses `/etc/pam.d/cinnamon` instead of `cinnamon-screensaver`. It asks for the
+fingerprint first and shows the password field only when that times out, so the
+timeout for this service is at most 10 seconds, whatever you set in the GUI.
 
 **Omarchy Shell:** the installer and GUI's **Lock screen** switch configure
 `/etc/pam.d/omarchy-lock-fingerprint` when Omarchy Shell is installed or its
@@ -263,6 +296,8 @@ openSUSE Tumbleweed sets `Defaults targetpw`, so `sudo` and admin pop-ups ask fo
 
 A GTK4 graphical manager is included for easy configuration:
 
+![CS9711 Fingerprint Manager in dark mode, showing the scanner status, finger grid, authentication switches and maintenance options](screenshot.png)
+
 ```bash
 ./setup-gui.sh       # Install GUI dependencies + desktop shortcut
 python3 cs9711-manager.py   # Launch
@@ -272,18 +307,20 @@ Or search **"CS9711"** or **"Fingerprint Manager"** in your app launcher after s
 
 The GUI lets you:
 - See at a glance whether fingerprint is working — scanner, driver and enrolled fingers in one status card
-- Enroll/delete/verify fingerprints with visual progress
+- See all ten fingers at once, with enrolled ones highlighted in green
+- Click a finger to add it, or to delete just that one and keep the others
+- Watch the fingerprint image fill in from grey to green as you enroll, one step per accepted touch
+- Test your fingerprints against every enrolled finger
 - Adjust retry delay (250ms–3000ms slider)
 - Set PAM max attempts and timeout
 - Turn fingerprint on or off independently for login, lock screen, `sudo` and polkit
-- Rebuild/install/uninstall the driver
+- Check for updates, and rebuild or uninstall the driver
 - Configure GNOME Keyring auto-unlock
+- View, copy or clear the activity log for troubleshooting
 
 **Adaptive layout (since v2.2.0).** The window lays out as two columns when there is room — workflow on the left, configuration and upkeep on the right — and collapses to a single vertical column below 880sp. That means it fits a wide desktop window on KDE Plasma, GNOME or Cinnamon, and equally a half-tiled or narrow/mobile-style window, without the endless scrolling of earlier versions. Styling uses no hardcoded colours, so it follows your theme in both light and dark.
 
 If a system update strands the driver, the GUI says so directly — a banner across the top names the missing libraries and offers the rebuild, rather than leaving you to guess at a USB fault.
-
-![CS9711 Fingerprint Manager](screenshot.png)
 
 ## Optional: Auto-Unlock GNOME Keyring
 
@@ -295,7 +332,13 @@ python3 helpers/set-empty-keyring-password.py
 
 ## Optional: Auto-Unlock KDE Wallet
 
-KWallet has the same problem in reverse: it is opened by a PAM module that captures your login *password*, so a fingerprint login short-circuits past it and the wallet — and everything that depends on it, such as browser saved passwords — stays locked. [autokdewallet](https://github.com/Himalian/autokdewallet) by @Himalian solves this properly with a TPM-secured wallet password that unlocks automatically at login, fingerprint included. Recommended from a working Fedora 44 KDE setup by @popy2k14 in [#1](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues/1).
+KWallet has the same problem in reverse: it is opened by a PAM module that captures your login *password*, so a fingerprint login short-circuits past it and the wallet — and everything that depends on it, such as browser saved passwords — stays locked.
+
+[autokdewallet](https://github.com/Himalian/autokdewallet) by @Himalian unlocks the wallet at login, fingerprint included, using a wallet password encrypted with `systemd-creds` (backed by the TPM where available). It was recommended by @popy2k14 from a working Fedora 44 KDE setup in [#1](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues/1). Follow the install steps in its README.
+
+- **Needs:** KDE Frameworks 6.29 or newer, systemd 256 or newer, and a password-protected `kdewallet` using Blowfish (GPG wallets are not supported).
+- **Installed it before 2026-11-09?** KDE Frameworks 6.29 removed the `pamOpen` call that older versions used, so they no longer unlock the wallet. Reinstall from its current README; the file layout has changed too. @popy2k14 contributed the fix ([PR](https://github.com/Himalian/autokdewallet/pull/1), [#5](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/issues/5)).
+- **Switching to password login?** If PAM unlocks the wallet at password login, disable the autokdewallet service first. Otherwise both try to start the wallet daemon.
 
 ## File Structure
 
@@ -307,9 +350,18 @@ KWallet has the same problem in reverse: it is opened by a PAM module that captu
 ├── cs9711-manager.py            # GTK4 GUI manager
 ├── setup-gui.sh                 # GUI dependency installer + desktop shortcut
 ├── cs9711-manager.desktop       # Desktop entry template
+├── screenshot.png               # GUI screenshot used in this README
+├── assets/
+│   └── cs9711-manager.svg       # App icon
 ├── patches/
-│   └── cs9711-retry-delay-1500ms.patch
+│   ├── cs9711-retry-delay-1500ms.patch
+│   └── cs9711-scan-cancel-cleanup.patch   # upstream 256ad3d (testing branch)
 ├── helpers/
+│   ├── cs9711-update-guard      # Restores the driver after system updates
+│   ├── install-guard.sh         # Installs the update guard and package-manager hooks
+│   ├── link-path.sh             # Library path setup shared by the install scripts
+│   ├── opencv-flex.sh           # Lets the build use whichever OpenCV the distro ships
+│   ├── scan-cancel-patch.sh     # Applies the scan-cancellation patch (all build paths)
 │   ├── opensuse-sudo.sh         # openSUSE: fingerprint for sudo (opt-in)
 │   └── set-empty-keyring-password.py
 ├── packaging/
@@ -321,6 +373,12 @@ KWallet has the same problem in reverse: it is opened by a PAM module that captu
 │   └── arch/
 │       ├── build-arch.sh       # Build Arch package
 │       └── PKGBUILD
+├── scripts/
+│   ├── build-in-container.sh    # Build the driver inside one distro container
+│   └── distro-build-matrix.sh   # Run that build across the supported distros
+├── .github/workflows/
+│   └── packages.yml             # Builds the release packages (started by hand)
+├── COMPAT-CHECKLIST.md          # Distro compatibility notes
 ├── VERSION                      # Current version number
 ├── CHANGELOG.md                 # Version history and release notes
 ├── LICENSE
@@ -345,17 +403,21 @@ KWallet has the same problem in reverse: it is opened by a PAM module that captu
 fprintd-enroll                        # Enroll default finger (right index)
 fprintd-enroll -f left-index-finger   # Enroll specific finger
 fprintd-list $(whoami)                # List enrolled fingers
-fprintd-verify                        # Test fingerprint
+fprintd-verify -f any                 # Test against all enrolled fingers
 fprintd-delete $(whoami)              # Delete all enrolled fingerprints
 lsusb | grep 2541                     # Check if scanner is connected
 ```
 
+Without `-f any`, `fprintd-verify` checks only the first finger it lists. Login checks all enrolled fingers.
+
 ## Credits
 
 - **Community driver:** [archeYR/libfprint-CS9711](https://github.com/archeYR/libfprint-CS9711) (maintained fork, originally by [ddlsmurf](https://github.com/ddlsmurf))
+- **Installer and GUI, retry delay patch & Linux integration:** Mahmud Farooque ([mmhfarooque](https://github.com/mmhfarooque))
+- **Contributor (GUI, PAM and packaging work since 2.2.6):** Gavin Graham ([gavindi](https://github.com/gavindi))
+- **Finger grid design:** based on [fingwit](https://github.com/xapp-project/fingwit)
 
 > **Installer vs driver:** this repo is the *installer / setup* layer. The driver and its fingerprint **matching** (e.g. `verify-no-match`) live upstream in [archeYR/libfprint-CS9711](https://github.com/archeYR/libfprint-CS9711) — report matching/driver issues there. After installing, **re-enroll** for a clean template: `fprintd-delete $(whoami) && fprintd-enroll`.
-- **Retry delay patch & Linux integration:** [mmhfarooque](https://github.com/mmhfarooque)
 
 ## Changelog
 

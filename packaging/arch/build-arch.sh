@@ -33,4 +33,4 @@ makepkg -si --noconfirm
 echo ""
 echo "Done! The package is installed."
 echo "  Enroll: fprintd-enroll (15 touches)"
-echo "  Test:   fprintd-verify"
+echo "  Test:   fprintd-verify -f any"

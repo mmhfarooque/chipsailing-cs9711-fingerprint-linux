@@ -22,12 +22,11 @@ import time
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
 
 APP_ID = "com.github.mmhfarooque.cs9711-manager"
 APP_AUTHOR = "Mahmud Farooque"
-APP_AUTHOR_EMAIL = "farooque7@gmail.com"
-AUTHOR_URL = "https://github.com/mmhfarooque"
+CONTRIBUTORS = ["Gavin Graham"]
 PROJECT_URL = "https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux"
 USB_IDS = {"2541:0236", "2541:9711"}
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -81,6 +80,23 @@ VENDOR_PAM_DIR = "/usr/lib/pam.d"
 PAM_MARK = "# cs9711-managed"
 
 
+# Debian/Ubuntu GDM: greeter-wide settings, compiled into the login screen's
+# dconf database by GENERATE. See /usr/share/doc/gdm3/README.Debian.
+GDM_GREETER_DEFAULTS = "/etc/gdm3/greeter.dconf-defaults"
+GDM_GENERATE_CONFIG = "/usr/share/gdm/generate-config"
+GNOME_LOGIN_SCHEMA = "org.gnome.login-screen"
+GNOME_FP_KEY = "enable-fingerprint-authentication"
+
+# Marks the pair of lines that _gdm_login_cmd() puts in gdm-password.
+GDM_LOGIN_MARK = f"{PAM_MARK} login-only"
+
+# Cinnamon 6.8+ hides the lock screen's password field until PAM asks for a
+# password, i.e. until pam_fprintd gives up, and closes the unlock dialog after
+# 30 idle seconds. Our default 30 s timeout could keep the field from ever
+# appearing, so the "cinnamon" service gets at most this many seconds.
+CINNAMON_MAX_TIMEOUT = 10
+
+
 def _pam_path(name):
     """Resolve a PAM service name to its active file: /etc/pam.d wins, else vendor."""
     if name.startswith("/"):
@@ -111,7 +127,7 @@ SERVICE_PAM_FILES = {
     "Login screen": [
         "plasmalogin",           # KDE Plasma 6.7+ — replaced sddm (Fedora 44, CachyOS)
         "sddm",                  # KDE (Plasma 6.6 and earlier)
-        "gdm-password",          # GNOME
+#        "gdm-password",          # GNOME
         "gdm-fingerprint",       # GNOME (fingerprint-specific)
         "greetd",                # greetd default service (tuigreet / regreet)
         "cosmic-greeter",        # COSMIC, when it names its own service
@@ -125,8 +141,9 @@ SERVICE_PAM_FILES = {
         "kscreenlocker",         # KDE Plasma 6
         "kscreenlocker_greet",   # KDE Plasma 6 (alt)
         "kde",                   # KDE generic
-        "gdm-password",          # GNOME (also handles unlock)
-        "cinnamon-screensaver",  # Cinnamon (Mint)
+        "gdm-fingerprint",       # GNOME (also handles unlock)
+        "cinnamon",              # Cinnamon 6.8+ (Mint 27), lock screen built in
+        "cinnamon-screensaver",  # Cinnamon 6.6 and earlier
         "mate-screensaver",      # MATE
         "xfce4-screensaver",     # XFCE
         "light-locker",          # LightDM lock helper
@@ -135,18 +152,20 @@ SERVICE_PAM_FILES = {
     "polkit": ["polkit-1", "polkit-1-kde-1"],
 }
 
+# Order of the tiles in the enrollment grid: one row of five per hand.
 FINGERS = [
     ("right-index-finger", "Right index finger"),
-    ("left-index-finger", "Left index finger"),
-    ("right-thumb", "Right thumb"),
-    ("left-thumb", "Left thumb"),
     ("right-middle-finger", "Right middle finger"),
-    ("left-middle-finger", "Left middle finger"),
     ("right-ring-finger", "Right ring finger"),
-    ("left-ring-finger", "Left ring finger"),
     ("right-little-finger", "Right little finger"),
+    ("right-thumb", "Right thumb"),
+    ("left-index-finger", "Left index finger"),
+    ("left-middle-finger", "Left middle finger"),
+    ("left-ring-finger", "Left ring finger"),
     ("left-little-finger", "Left little finger"),
+    ("left-thumb", "Left thumb"),
 ]
+FINGERS_PER_ROW = 5
 
 FINGER_NAMES = {fid: fname for fid, fname in FINGERS}
 
@@ -154,7 +173,7 @@ FINGER_NAMES = {fid: fname for fid, fname in FINGERS}
 # Styling
 # ============================================================================
 # Deliberately theme-agnostic: no hardcoded colours, only alpha over
-# currentColor, so the same sheet reads correctly under GNOME's Adwaita, KDE
+# currentColor and libadwaita's own success colour, so the same sheet reads correctly under GNOME's Adwaita, KDE
 # Plasma's Breeze, Cinnamon, XFCE and in both light and dark variants.
 _CSS = b"""
 .cs-pill {
@@ -169,6 +188,18 @@ _CSS = b"""
   min-width: 52px;
   min-height: 52px;
 }
+.cs-finger {
+  padding: 6px 2px;
+}
+.cs-finger-icon {
+  padding: 8px;
+  border-radius: 10px;
+  border: 2px solid alpha(currentColor, .20);
+}
+.cs-enrolled .cs-finger-icon,
+.cs-finger-icon.cs-enrolled {
+  border-color: @success_color;
+}
 """
 
 
@@ -181,6 +212,10 @@ def install_css():
     provider.load_from_data(_CSS)
     Gtk.StyleContext.add_provider_for_display(
         display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    # The app's own icon is not installed into the icon theme by any script.
+    Gtk.IconTheme.get_for_display(display).add_search_path(
+        os.path.join(SCRIPT_DIR, "assets")
     )
     install_css._done = True
 
@@ -202,6 +237,26 @@ def pick_icon(*names):
     return names[-1]
 
 
+def max_content_height():
+    """Cap for the scrolled content's natural height: most of the primary
+    monitor's work area.
+
+    Paired with propagate-natural-height on the scroller, this lets the
+    window size itself to whatever the active theme and font actually
+    render (so the dashboard never needs to scroll on an ordinary screen)
+    while still degrading to scrolling instead of requesting a window
+    taller than the display when fonts are large or the screen is small.
+    """
+    display = Gdk.Display.get_default()
+    if display is None:
+        return 900
+    monitors = display.get_monitors()
+    if monitors.get_n_items() == 0:
+        return 900
+    geometry = monitors.get_item(0).get_geometry()
+    return max(480, int(geometry.height * 0.85))
+
+
 # Resolved once: the app's own identity icon, and the state icons.
 def icon_fingerprint():
     return pick_icon("auth-fingerprint-symbolic", "fingerprint-symbolic",
@@ -210,6 +265,99 @@ def icon_fingerprint():
 
 def icon_warning():
     return pick_icon("dialog-warning-symbolic", "dialog-warning")
+
+
+# The ridges of assets/cs9711-manager.svg, centre outward: the order in which
+# they turn green while enrolling.
+RIDGES = [
+    Gsk.Path.parse(d) for d in (
+        "M 32 52 v -18",
+        "M 24 48 c 0 3 1 5 2 8",
+        "M 24 34 a 8 8 0 0 1 16 0 v 16",
+        "M 16 46 c 0 5 2 9 4 13",
+        "M 16 34 a 16 16 0 0 1 32 0 v 8",
+        "M 8 42 c 0 6 1 12 4 18",
+        "M 8 34 a 24 24 0 0 1 48 0 v 6 a 4 4 0 0 1 -2 3.5",
+    )
+]
+RIDGE_WIDTH = 3
+# Centre and height of the drawing in the SVG's coordinates, strokes included.
+RIDGES_CENTRE = (32, 35)
+RIDGES_SIZE = 53
+
+
+class FingerprintLines(Gtk.Widget):
+    """A fingerprint drawn in the widget's text colour, up to `fraction`.
+
+    Theme icons are one filled shape, so they cannot be coloured line by line.
+    """
+
+    def __init__(self, size, fraction=1.0, **kwargs):
+        super().__init__(accessible_role=Gtk.AccessibleRole.PRESENTATION, **kwargs)
+        self._size = size
+        self._fraction = fraction
+        self._lengths = [Gsk.PathMeasure.new(path).get_length() for path in RIDGES]
+
+    def set_fraction(self, fraction):
+        self._fraction = fraction
+        self.queue_draw()
+
+    def do_measure(self, orientation, for_size):
+        return self._size, self._size, -1, -1
+
+    def do_snapshot(self, snapshot):
+        width, height = self.get_width(), self.get_height()
+        scale = min(width, height) / RIDGES_SIZE
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(width / 2, height / 2))
+        snapshot.scale(scale, scale)
+        snapshot.translate(Graphene.Point().init(-RIDGES_CENTRE[0], -RIDGES_CENTRE[1]))
+
+        stroke = Gsk.Stroke.new(RIDGE_WIDTH)
+        stroke.set_line_cap(Gsk.LineCap.ROUND)
+        stroke.set_line_join(Gsk.LineJoin.ROUND)
+        colour = self.get_color()
+        left = sum(self._lengths) * self._fraction
+        for path, length in zip(RIDGES, self._lengths):
+            if left <= 0:
+                break
+            if left < length:
+                # One dash, then a gap longer than the rest of the line. (Cutting
+                # the path needs Gsk.PathPoint, which PyGObject cannot create.)
+                stroke.set_dash([left, 2 * length])
+            snapshot.append_stroke(path, stroke, colour)
+            left -= length
+        snapshot.restore()
+
+
+class FingerprintProgress(Gtk.Overlay):
+    """A grey fingerprint whose lines turn green as `fraction` goes to 1."""
+
+    DURATION_MS = 400
+
+    def __init__(self, size, **kwargs):
+        super().__init__(**kwargs)
+        self.set_child(FingerprintLines(size, css_classes=["dim-label"]))
+        self._green = FingerprintLines(size, fraction=0.0, css_classes=["success"])
+        self.add_overlay(self._green)
+        self._target = 0.0
+        # Adw animations jump to the end when the system disables animations.
+        self._animation = Adw.TimedAnimation.new(
+            self, 0.0, 0.0, self.DURATION_MS,
+            Adw.CallbackAnimationTarget.new(self._green.set_fraction),
+        )
+
+    def set_fraction(self, fraction, animate=True):
+        if fraction == self._target and animate:
+            return
+        self._target = fraction
+        # From wherever the green is now, also in the middle of an animation.
+        self._animation.set_value_from(self._animation.get_value())
+        self._animation.set_value_to(fraction)
+        self._animation.reset()
+        self._animation.play()
+        if not animate:
+            self._animation.skip()
 
 
 def status_pill(label):
@@ -326,6 +474,53 @@ def get_enrolled_fingers():
     return fingers
 
 
+def delete_enrolled_finger(finger_id):
+    """Delete ONE enrolled finger of the current user. Returns (ok, message).
+
+    Talks to fprintd over D-Bus instead of running fprintd-delete, which takes
+    a list of usernames: `fprintd-delete USER FINGER` deletes every finger of
+    USER, and so would `-f FINGER` on a version that lacks that option. A
+    daemon too old for DeleteEnrolledFinger just returns an error here.
+    """
+    service = "net.reactivated.Fprint"
+    timeout_ms = 120_000  # may be waiting for the user to type a password
+
+    def call(path, interface, method, params=None):
+        return bus.call_sync(
+            service, path, f"{service}.{interface}", method, params, None,
+            Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, timeout_ms, None,
+        )
+
+    log.info(f"Deleting one finger: {finger_id}")
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        device = call("/net/reactivated/Fprint/Manager", "Manager",
+                      "GetDefaultDevice").unpack()[0]
+        for attempt in range(3):
+            try:
+                # An empty username means the calling user.
+                call(device, "Device", "Claim", GLib.Variant("(s)", ("",)))
+                break
+            except GLib.Error as e:
+                if "AlreadyInUse" not in e.message or attempt == 2:
+                    raise
+                log.warning(f"Claim attempt {attempt + 1}/3 got AlreadyInUse — retrying in 2s")
+                time.sleep(2)
+        try:
+            call(device, "Device", "DeleteEnrolledFinger",
+                 GLib.Variant("(s)", (finger_id,)))
+        finally:
+            try:
+                call(device, "Device", "Release")
+            except GLib.Error as e:
+                log.warning(f"Could not release the scanner: {e.message}")
+    except GLib.Error as e:
+        log.error(f"Deleting {finger_id} failed: {e.message}")
+        # "GDBus.Error:net.reactivated.Fprint.Error.X: text" -> "text"
+        return False, re.sub(r"^GDBus\.Error:\S+: ", "", e.message)
+    return True, ""
+
+
 def get_retry_delay():
     """Read CS9711_DEFAULT_RESET_SLEEP from source."""
     try:
@@ -363,7 +558,10 @@ def get_pam_settings():
     overrides; fall back to the distro common-auth files."""
     max_tries = 7
     timeout = 30
-    for pam_file in _managed_pam_files() + PAM_FILES:
+    # These carry their own capped timeout, so they are not representative.
+    managed = [p for p in _managed_pam_files()
+               if os.path.basename(p) not in ("gdm-password", "cinnamon")]
+    for pam_file in managed + PAM_FILES:
         try:
             with open(pam_file) as f:
                 for line in f:
@@ -439,6 +637,12 @@ def get_pam_auth_locations():
         if name == "Lock screen" and _is_omarchy_lock():
             locations[name] = _has_fprintd_in_stack("omarchy-lock-fingerprint")
             continue
+        if name == "Login screen" and _is_debian_gdm():
+            locations[name] = _gdm_login_active()
+            continue
+        if name == "Lock screen" and _is_debian_gnome_lock():
+            locations[name] = _gdm_fp_active(_user_fp_setting())
+            continue
         enabled = False
         any_file_present = False
         for f in files:
@@ -458,6 +662,155 @@ def get_pam_auth_locations():
 def run_as_root(cmd_str):
     """Run a shell command as root via pkexec."""
     return run_cmd(["pkexec", "bash", "-c", cmd_str], timeout=60)
+
+
+# --- GNOME on Debian/Ubuntu -------------------------------------------------
+# The login screen and the lock screen share one PAM service, gdm-fingerprint,
+# so editing it can never switch them independently (and it has no pristine
+# vendor copy to restore from). GNOME Shell only starts that service when its
+# own enable-fingerprint-authentication setting is true, and the two screens
+# read that setting from different places: the greeter from GDM's defaults, the
+# lock screen from the logged-in user's settings. So use the setting.
+#
+# GNOME 51 stopped offering fingerprint at login altogether (authServicesLegacy
+# connects to fprintd only when reauthenticating). There the login switch adds
+# pam_fprintd to gdm-password instead; see _gdm_login_cmd().
+
+def _is_debian_gdm():
+    """GDM with Debian's greeter-defaults mechanism is the display manager."""
+    if not (os.path.exists(GDM_GREETER_DEFAULTS)
+            and os.path.exists(GDM_GENERATE_CONFIG)
+            and os.path.exists(os.path.join(PAM_DIR, "gdm-fingerprint"))):
+        return False
+    try:
+        with open("/etc/X11/default-display-manager") as f:
+            return os.path.basename(f.read().strip()) in ("gdm3", "gdm")
+    except OSError:
+        return True
+
+
+def _is_debian_gnome_lock():
+    desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+    return "GNOME" in desktops and _is_debian_gdm()
+
+
+def _greeter_fp_setting():
+    """Fingerprint setting in GDM's greeter defaults (GNOME's default is on)."""
+    value, section = True, ""
+    try:
+        with open(GDM_GREETER_DEFAULTS) as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    section = line
+                elif section == "[org/gnome/login-screen]":
+                    key, sep, val = line.partition("=")
+                    if sep and key.strip() == GNOME_FP_KEY:
+                        value = val.strip() != "false"
+    except (OSError, UnicodeDecodeError):
+        pass
+    return value
+
+
+def _user_fp_setting():
+    rc, out, _ = run_cmd(["gsettings", "get", GNOME_LOGIN_SCHEMA, GNOME_FP_KEY])
+    return rc != 0 or out != "false"
+
+
+_gnome_major = None
+
+
+def _login_needs_pam_line():
+    """GNOME Shell 51+ never starts gdm-fingerprint on the login screen."""
+    global _gnome_major
+    if _gnome_major is None:
+        m = re.search(r"(\d+)", run_cmd(["gnome-shell", "--version"])[1])
+        _gnome_major = int(m.group(1)) if m else 0
+    return _gnome_major >= 51
+
+
+def _gdm_password_fp():
+    """fprintd in gdm-password: '' (none), 'login' (ours) or 'both' (old line)."""
+    if not _has_fprintd_in_stack("gdm-password"):
+        return ""
+    return "login" if GDM_LOGIN_MARK in _read_pam_resolved("gdm-password") else "both"
+
+
+def _gdm_login_active():
+    if _login_needs_pam_line():
+        return bool(_gdm_password_fp())
+    return _gdm_fp_active(_greeter_fp_setting()) or bool(_gdm_password_fp())
+
+
+def _gdm_fp_active(setting):
+    # An old unguarded line in the password stack works whatever the setting says.
+    return ((setting and _has_fprintd_in_stack("gdm-fingerprint"))
+            or _gdm_password_fp() == "both")
+
+
+def _gdm_login_cmd(enable, max_tries, timeout):
+    """Root script: fingerprint in gdm-password for the login screen only.
+
+    PAM asks one module at a time, so a typed password waits for this one; the
+    timeout is capped to keep that short. The lock screen uses gdm-password as
+    well and has gdm-fingerprint running alongside, so the first line skips the
+    second when the user already has a GNOME session, i.e. when unlocking.
+    """
+    guard = ("auth\t[success=1 default=ignore]\tpam_exec.so quiet /bin/sh -c "
+             "[exec /usr/bin/pgrep -x -u \"$PAM_USER\" gnome-shell >/dev/null]"
+             f"\t{GDM_LOGIN_MARK}")
+    line = (f"auth\tsufficient\tpam_fprintd.so\tmax-tries={int(max_tries)} "
+            f"timeout={min(int(timeout), 5)}\t{GDM_LOGIN_MARK}")
+    return r'''
+F=@DIR@/gdm-password; T=$(mktemp) || exit 1
+awk -v on=@ON@ -v m='@MARK@' -v a='@GUARD@' -v b='@LINE@' '
+  index($0, m) { next }
+  on && !done && (($1=="@include" && $2 ~ /auth/) ||
+                  ($1=="auth" && ($2=="include" || $2=="substack"))) { print a; print b; done=1 }
+  { print }
+  END { exit (on && !done) }' "$F" > "$T" && cat "$T" > "$F"
+rc=$?; rm -f "$T"
+[ "$rc" -eq 0 ] || { echo "Could not update gdm-password" >&2; exit "$rc"; }
+'''.replace("@DIR@", PAM_DIR).replace("@ON@", str(int(bool(enable)))) \
+    .replace("@MARK@", PAM_MARK).replace("@GUARD@", guard).replace("@LINE@", line)
+
+
+def _greeter_fp_cmd(enable):
+    """Root script: set the greeter's fingerprint setting and recompile it."""
+    return r'''
+F=@FILE@; T=$(mktemp) && B=$(mktemp) && cp "$F" "$B" || exit 1
+awk -v on=@ON@ -v m="@MARK@" -v key=@KEY@ '
+  function put() { if (!on && !done) { print m; print key "=false" } done=1 }
+  $0==m { next }
+  /^[[:space:]]*\[/ { sec=$0; gsub(/[[:space:]]/, "", sec); print
+                      if (sec=="[org/gnome/login-screen]") put(); next }
+  sec=="[org/gnome/login-screen]" && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") { next }
+  { print }
+  END { if (!on && !done) { print "[org/gnome/login-screen]"; put() } }' "$B" > "$T" \
+  && cat "$T" > "$F" && @GENERATE@
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  cat "$B" > "$F"; echo "Could not update the GDM login screen settings" >&2
+fi
+rm -f "$T" "$B"
+[ "$rc" -eq 0 ] || exit "$rc"
+'''.replace("@FILE@", GDM_GREETER_DEFAULTS).replace("@ON@", str(int(bool(enable)))) \
+    .replace("@MARK@", PAM_MARK).replace("@KEY@", GNOME_FP_KEY) \
+    .replace("@GENERATE@", GDM_GENERATE_CONFIG)
+
+
+def apply_auth_toggle(location, enable, max_tries=7, timeout=30):
+    """Switch one location on or off. Returns (rc, stdout, stderr)."""
+    cmd = pam_toggle_cmd(location, enable, max_tries, timeout)
+    if location == "Lock screen" and _is_debian_gnome_lock():
+        # Per-user setting, so no root — unless an old line has to go first.
+        if _gdm_password_fp() == "both":
+            result = run_as_root(cmd)
+            if result[0] != 0:
+                return result
+        return run_cmd(["gsettings", "set", GNOME_LOGIN_SCHEMA, GNOME_FP_KEY,
+                        "true" if enable else "false"])
+    return run_as_root(cmd)
 
 
 def _is_omarchy_lock():
@@ -513,7 +866,9 @@ def pam_toggle_cmd(location, enable, max_tries=7, timeout=30):
       * Services whose file already lives in /etc (Debian/Ubuntu) are edited in
         place; on disable our marked line is stripped (file kept).
       * Services whose vendor file already carries fprintd (KDE's kde-fingerprint)
-        are toggled by removing the line via a shadow override instead of adding.
+        are toggled by disabling the line via a shadow override instead of adding.
+      * GNOME on Debian/Ubuntu is switched through GNOME's own setting instead;
+        see _is_debian_gdm() and apply_auth_toggle().
     The full vendor stack (incl. the password path) is always preserved, and the
     fprintd line is only ever 'sufficient', so password auth never breaks.
     """
@@ -524,10 +879,18 @@ def pam_toggle_cmd(location, enable, max_tries=7, timeout=30):
     fp_opts = f"max-tries={int(max_tries)} timeout={int(timeout)}"
     en = "1" if enable else "0"
     # INS keeps literal \t; awk -v converts them to tabs when writing the line.
+    greeter = ""
+    if location == "Login screen" and _is_debian_gdm():
+        greeter = (_gdm_login_cmd(enable, max_tries, timeout)
+                   if _login_needs_pam_line() else _greeter_fp_cmd(enable))
     ins = f"auth\\tsufficient\\tpam_fprintd.so\\t{fp_opts}\\t{PAM_MARK}"
+    cinnamon_ins = ins.replace(
+        f"timeout={int(timeout)}",
+        f"timeout={min(int(timeout), CINNAMON_MAX_TIMEOUT)}")
     return f'''set -u
 ETC={PAM_DIR}; VENDOR={VENDOR_PAM_DIR}; MARK="{PAM_MARK}"; ENABLE={en}
 INS="{ins}"
+INS_CINNAMON="{cinnamon_ins}"  # see CINNAMON_MAX_TIMEOUT
 # Native = a distro-shipped fprintd line (never one of ours, which carry MARK),
 # reachable through include/substack. Fedora puts kde-fingerprint in /etc and
 # exposes sudo's fingerprint only via system-auth, so checking the vendor dir
@@ -554,7 +917,8 @@ add_fp(){{ ensure_copy "$1"; [ -f "$ETC/$1" ] || return 0; strip_ours "$1"
   # plasmalogin has no dedicated fingerprint service, so it also gets the
   # instant-password line (pam_unix first) that install.sh writes there.
   [ "$1" = "plasmalogin" ] && extra="auth\\tsufficient\\tpam_unix.so\\ttry_first_pass likeauth nullok\\t$MARK"
-  awk -v ins="$INS" -v extra="$extra" '
+  line="$INS"; [ "$1" = "cinnamon" ] && line="$INS_CINNAMON"
+  awk -v ins="$line" -v extra="$extra" '
     {{ lines[NR]=$0
        if (!anchor && (($1=="@include" && $2 ~ /auth/) ||
                        ($1=="auth" && ($2=="include" || $2=="substack")))) anchor=NR
@@ -568,15 +932,30 @@ add_fp(){{ ensure_copy "$1"; [ -f "$ETC/$1" ] || return 0; strip_ours "$1"
 revert_vendor(){{ [ -f "$ETC/$1" ] && grep -q "$MARK" "$ETC/$1" && rm -f "$ETC/$1"; true; }}
 remove_fp(){{ [ -f "$ETC/$1" ] || return 0; grep -q "$MARK" "$ETC/$1" || return 0; strip_ours "$1"
   [ -f "$VENDOR/$1" ] && cmp -s "$ETC/$1" "$VENDOR/$1" && rm -f "$ETC/$1"; true; }}
+# A required/requisite fprintd line becomes pam_deny, never just disappears: in a
+# fingerprint-only stack (gdm-fingerprint, kde-fingerprint) what remains would
+# succeed without any credential.
 shadow_nofp(){{ [ -f "$VENDOR/$1" ] || return 0
-  {{ grep -vE '^[^#]*pam_fprintd\\.so' "$VENDOR/$1"; echo "$MARK"; }} > "$ETC/$1.tmp"
+  {{ awk '/^[^#]*pam_fprintd\\.so/ {{
+         if ($1 ~ /^-?auth$/ && ($2=="required" || $2=="requisite")) print "auth\\trequired\\tpam_deny.so"
+         next }} {{ print }}' "$VENDOR/$1"; echo "$MARK"; }} > "$ETC/$1.tmp"
   mv "$ETC/$1.tmp" "$ETC/$1"; chmod 644 "$ETC/$1"; }}
+# Overrides written before 2.2.8 dropped that line outright; rewrite them.
+for s in gdm-fingerprint kde-fingerprint; do
+  grep -qxF "$MARK" "$ETC/$s" 2>/dev/null && ! grep -q pam_deny "$ETC/$s" && shadow_nofp "$s"
+done
 # Self-heal: per-service files are the source of truth, so any leftover *global*
 # fprintd in common-auth (from an older global setup) must go, or "off" wouldn't
 # actually disable. Safe: only the fprintd line is removed; pam_unix (password) stays.
 for cf in common-auth common-auth-pc; do
   [ -f "$ETC/$cf" ] && grep -q "pam_fprintd" "$ETC/$cf" && sed -i '/pam_fprintd/d' "$ETC/$cf"
 done
+# Older versions wrote our line into gdm-password, which blocks typed passwords
+# until the fingerprint timeout, on the lock screen too. Remove it, but keep the
+# login-only pair the GUI's Login screen switch adds for GNOME 51+.
+if [ -f "$ETC/gdm-password" ] && {{ [ -f "$ETC/gdm-fingerprint" ] || [ -f "$VENDOR/gdm-fingerprint" ]; }}; then
+  grep -q "$MARK login-only" "$ETC/gdm-password" || sed -i "/$MARK/d" "$ETC/gdm-password"
+fi
 # Prefer a "native" fingerprint service (vendor file already ships fprintd, e.g.
 # kde-fingerprint / gdm-fingerprint). If one exists, that alone controls this
 # location; otherwise we manage every existing generic service file.
@@ -590,7 +969,8 @@ for svc in $TARGETS; do
   else
     if has_vendor_fp "$svc"; then shadow_nofp "$svc"; else remove_fp "$svc"; fi
   fi
-done'''
+done
+{greeter}'''
 
 
 # ============================================================================
@@ -622,10 +1002,19 @@ class CS9711Window(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.set_title(f"CS9711 Fingerprint Manager v{APP_VERSION}")
-        # Wide enough for the two-column layout; the breakpoint below collapses
-        # to a single column when the window (or the screen) is narrower.
-        self.set_default_size(1120, 720)
-        self.set_size_request(360, 480)
+        # No hardcoded default size: a fixed pixel guess drifts wrong under a
+        # different theme, font size, or icon set, since those all change how
+        # tall/wide the real widgets end up. Leaving default size unset makes
+        # GTK size the window from the actual built content's natural size
+        # instead (see the scroller's propagate-natural-* below) — correct by
+        # construction under any theme/font, not just the one this was tuned on.
+        #
+        # Floor must clear the single-column layout's real minimum width (measured
+        # ~380px for a column's own content, +32px for the page's side margins) or
+        # a tiling WM / half-tile snap / manual shrink clips controls: horizontal
+        # scrolling is off by design, so anything narrower than the content can't
+        # fall back to a scrollbar.
+        self.set_size_request(440, 600)
 
         # Enroll process tracking
         self._enroll_process = None
@@ -663,8 +1052,25 @@ class CS9711Window(Adw.ApplicationWindow):
 
         # Scrollable content. Horizontal scrolling is off: the breakpoint
         # guarantees the content reflows instead of overflowing sideways.
+        #
+        # propagate-natural-* makes the scroller report the real content's
+        # measured size (theme/font-correct) instead of a small fixed one, so
+        # the window sizes itself to fit on present() — max-content-height
+        # caps that growth to the screen's work area so it still scrolls
+        # rather than opening taller than the display.
         scroll = Gtk.ScrolledWindow(vexpand=True,
                                     hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.set_propagate_natural_width(True)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_max_content_height(max_content_height())
+        # That sizing happens once, on present(). Rows shown later (progress
+        # bar, rebuild notice, driver banner) are handled by _fit_height().
+        self._scroll = scroll
+        self._fit_timer = 0
+        self._fit_size = None      # window size at the last check
+        self._fit_wanted = None    # size _fit_height() last asked for
+        self._fits = False         # content fitted, so keep it that way
+        scroll.get_vadjustment().connect("changed", self._queue_fit_height)
         self.toolbar_view.set_content(scroll)
 
         # Clamp keeps the dashboard readable on ultrawide screens rather than
@@ -672,7 +1078,6 @@ class CS9711Window(Adw.ApplicationWindow):
         clamp = Adw.Clamp(maximum_size=1500, tightening_threshold=1100)
         scroll.set_child(clamp)
 
-        # Page = the two columns, then a full-width credit footer beneath them.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
                        margin_start=16, margin_end=16, margin_top=10, margin_bottom=14)
         clamp.set_child(page)
@@ -701,11 +1106,6 @@ class CS9711Window(Adw.ApplicationWindow):
         self.build_auth_section(self.col_right)
         self.build_maintenance_section(self.col_right)
 
-        # Visible author credit. The About dialog carries the same details, but
-        # a dialog has to be opened to be seen — a footer states authorship on
-        # the window itself, which is what a user actually reads.
-        self.build_footer(page)
-
         # Below this width two columns stop being readable — stack them. This is
         # what keeps the app correct in a narrow/mobile GNOME context, in a
         # half-tiled window, and on small laptop screens, without giving up the
@@ -726,19 +1126,51 @@ class CS9711Window(Adw.ApplicationWindow):
         # Initial data load — enrollment prompt triggers after refresh completes
         self.refresh_all()
 
+    def _queue_fit_height(self, _adj):
+        # Emitted during layout and on every frame of an animation. Wait until
+        # it settles: resizing on each frame races with the window manager.
+        if self._fit_timer:
+            GLib.source_remove(self._fit_timer)
+        self._fit_timer = GLib.timeout_add(100, self._fit_height)
+
+    def _fit_height(self):
+        """Grow the window when new content would otherwise need a scrollbar.
+
+        Only if everything fitted before at this same window size. A window the
+        user made too small to fit, or that is maximized or tiled, is left alone.
+        """
+        self._fit_timer = 0
+        adj = self._scroll.get_vadjustment()
+        overflow = int(adj.get_upper() - adj.get_page_size())
+        size = (self.get_width(), self.get_height())
+        if size not in (self._fit_size, self._fit_wanted):  # opened or resized
+            self._fits = overflow <= 0
+        self._fit_size = size
+
+        surface = self.get_surface()
+        fixed = surface is None or surface.get_state() & (
+            Gdk.ToplevelState.MAXIMIZED | Gdk.ToplevelState.FULLSCREEN
+            | Gdk.ToplevelState.TILED
+        )
+        if overflow > 0 and self._fits and not fixed:
+            room = self._scroll.get_max_content_height() - int(adj.get_page_size())
+            if room > 0:
+                self._fit_wanted = (size[0], size[1] + min(overflow, room))
+                self.set_default_size(*self._fit_wanted)
+        return False
+
     def _check_first_launch(self):
         """Show enrollment prompt if no fingers enrolled."""
         log.info("First launch check: no fingers enrolled, scanner connected — showing welcome dialog")
-        if not self._has_enrolled_fingers and is_scanner_connected():
+        if not self._enrolled_fingers and is_scanner_connected():
             dialog = Adw.AlertDialog(
                 heading="Welcome! Let's set up your fingerprint",
                 body=(
                     "Your CS9711 scanner is connected and the driver is installed.\n\n"
                     "To start using fingerprint login, you need to enroll a finger. "
                     "This takes 15 touches on the scanner.\n\n"
-                    "By default, your RIGHT INDEX FINGER will be enrolled. "
-                    "If you're left-handed, you can change the finger in the dropdown below the Enroll button.\n\n"
-                    "Click 'Start Enrollment' to begin — then place your finger on the scanner when prompted."
+                    "'Start Enrollment' enrolls your RIGHT INDEX FINGER: place it on the scanner when prompted.\n\n"
+                    "To use a different finger, choose 'Later' and click that finger under Fingerprint Enrollment."
                 ),
             )
             dialog.add_response("later", "Later")
@@ -751,6 +1183,7 @@ class CS9711Window(Adw.ApplicationWindow):
     def _on_first_launch_response(self, dialog, response):
         log.info(f"Welcome dialog response: {response}")
         if response == "enroll":
+            self._select_finger("right-index-finger")
             self._start_enroll()
 
     def show_toast(self, message):
@@ -760,35 +1193,6 @@ class CS9711Window(Adw.ApplicationWindow):
     # ========================================================================
     # Status Section
     # ========================================================================
-
-    def build_footer(self, parent):
-        """Full-width credit line under both columns.
-
-        Pango markup links; GTK opens them via the default handler, so no
-        signal wiring is needed. Ampersands are spelled out — markup would
-        need them escaped and it reads better as a word here anyway.
-        """
-        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL,
-                            margin_top=14, margin_bottom=10)
-        sep.add_css_class("dim-label")
-        parent.append(sep)
-
-        credit = Gtk.Label(use_markup=True, justify=Gtk.Justification.CENTER,
-                           wrap=True, css_classes=["dim-label", "caption"])
-        credit.set_markup(
-            f'Developed by <a href="{AUTHOR_URL}">{APP_AUTHOR}</a>'
-            f'  ·  <a href="mailto:{APP_AUTHOR_EMAIL}">{APP_AUTHOR_EMAIL}</a>'
-            f'  ·  <a href="{PROJECT_URL}">Source and issues on GitHub</a>'
-        )
-        parent.append(credit)
-
-        licence = Gtk.Label(
-            label=(f"CS9711 Fingerprint Manager v{APP_VERSION} — MIT licensed. "
-                   "Driver: archeYR/libfprint-CS9711, LGPL-2.1-or-later."),
-            justify=Gtk.Justification.CENTER, wrap=True,
-            css_classes=["dim-label", "caption"], margin_top=2,
-        )
-        parent.append(licence)
 
     def build_status_section(self, parent):
         """Hero card: one glance answers whether fingerprint works right now.
@@ -838,44 +1242,75 @@ class CS9711Window(Adw.ApplicationWindow):
     # ========================================================================
 
     def build_enrollment_section(self, parent):
-        group = Adw.PreferencesGroup(title="Fingerprint Enrollment",
-                                     description="15 touches required per finger")
+        """All ten fingers as tiles; clicking one opens it to add or delete.
+
+        The layout follows fingwit (https://github.com/xapp-project/fingwit).
+        """
+        # What the widgets show is derived from these by _sync_enroll_ui().
+        self._enrolled_fingers = set()
+        self._selected_finger = None
+        self._last_enrolled_finger = None
+        self._driver_ready = False   # unknown until the first refresh
+        self._enrolling = False
+        self._verifying = False
+        self._deleting = False
+
+        group = Adw.PreferencesGroup(
+            title="Fingerprint Enrollment",
+            description="Choose a finger to add or remove it. "
+                        "Enrolled fingers are highlighted in green.",
+        )
         parent.append(group)
 
-        # Enrollment status banner
-        self.enroll_status_row = Adw.ActionRow(
-            title="Enrollment Status",
-            subtitle="Checking...",
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["card"])
+        group.add(card)
+        self.enroll_stack = Gtk.Stack(
+            transition_type=Gtk.StackTransitionType.CROSSFADE, hexpand=True,
+            margin_top=12, margin_bottom=12, margin_start=8, margin_end=8,
         )
-        self.enroll_status_row.add_prefix(
-            Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
-        )
-        group.add(self.enroll_status_row)
+        card.append(self.enroll_stack)
+        self.enroll_stack.add_named(self._build_finger_grid(), "grid")
+        self.enroll_stack.add_named(self._build_finger_page(), "finger")
 
-        # Finger selector
-        self.finger_dropdown = Adw.ComboRow(title="Finger to enroll")
-        finger_names = Gtk.StringList()
-        for _, name in FINGERS:
-            finger_names.append(name)
-        self.finger_dropdown.set_model(finger_names)
-        group.add(self.finger_dropdown)
-
-        # Progress
-        self.enroll_progress = Gtk.ProgressBar(show_text=True, margin_top=8, margin_bottom=4,
+        # Progress, shared by enrolling and verifying
+        self.enroll_progress = Gtk.ProgressBar(show_text=True, margin_bottom=12,
                                                margin_start=12, margin_end=12)
-        self.enroll_progress.set_fraction(0)
-        self.enroll_progress.set_text("")
         self.enroll_progress.set_visible(False)
-        parent.append(self.enroll_progress)
+        card.append(self.enroll_progress)
 
-        # Buttons
+        self._sync_enroll_ui()
+
+    def _build_finger_grid(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+
+        # Plain rows, not Gtk.Grid: with wrapping labels a grid reports a minimum
+        # height above its natural one, which leaves a gap at the window's bottom.
+        self.finger_grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        page.append(self.finger_grid)
+
+        self._finger_tiles = {}
+        for i, (finger_id, name) in enumerate(FINGERS):
+            if i % FINGERS_PER_ROW == 0:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
+                              homogeneous=True)
+                self.finger_grid.append(row)
+            icon = FingerprintLines(32, halign=Gtk.Align.CENTER,
+                                    css_classes=["cs-finger-icon"])
+            # Wrapping lets five tiles fit the narrowest window.
+            label = Gtk.Label(label=name, wrap=True, max_width_chars=8,
+                              justify=Gtk.Justification.CENTER)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                          valign=Gtk.Align.START)
+            box.append(icon)
+            box.append(label)
+            tile = Gtk.Button(child=box, hexpand=True, css_classes=["flat", "cs-finger"])
+            tile.connect("clicked", lambda _b, fid=finger_id: self._select_finger(fid))
+            row.append(tile)
+            self._finger_tiles[finger_id] = (tile, box, label)
+
         btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8,
-                          halign=Gtk.Align.CENTER, margin_top=8, margin_bottom=16)
-        parent.append(btn_box)
-
-        self.enroll_btn = Gtk.Button(label="Enroll", css_classes=["suggested-action"])
-        self.enroll_btn.connect("clicked", self.on_enroll_clicked)
-        btn_box.append(self.enroll_btn)
+                          halign=Gtk.Align.CENTER)
+        page.append(btn_box)
 
         self.verify_btn = Gtk.Button(label="Test Verify")
         self.verify_btn.connect("clicked", self.on_verify)
@@ -884,60 +1319,116 @@ class CS9711Window(Adw.ApplicationWindow):
         self.delete_btn = Gtk.Button(label="Delete All", css_classes=["destructive-action"])
         self.delete_btn.connect("clicked", self.on_delete_fingers)
         btn_box.append(self.delete_btn)
+        return page
 
-        self.cancel_enroll_btn = Gtk.Button(label="Cancel", visible=False)
+    def _build_finger_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                       valign=Gtk.Align.CENTER)
+
+        self.finger_icon = FingerprintProgress(64, halign=Gtk.Align.CENTER,
+                                               css_classes=["cs-finger-icon"])
+        page.append(self.finger_icon)
+        self.finger_title = Gtk.Label(css_classes=["title-3"], wrap=True)
+        page.append(self.finger_title)
+        self.finger_state = Gtk.Label(css_classes=["dim-label"], wrap=True,
+                                      justify=Gtk.Justification.CENTER)
+        page.append(self.finger_state)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8,
+                          halign=Gtk.Align.CENTER, margin_top=8)
+        page.append(btn_box)
+
+        self.finger_back_btn = Gtk.Button(label="Back")
+        self.finger_back_btn.connect("clicked", lambda _b: self._show_finger_grid())
+        btn_box.append(self.finger_back_btn)
+
+        self.finger_add_btn = Gtk.Button(label="Add Fingerprint",
+                                         css_classes=["suggested-action"])
+        self.finger_add_btn.connect("clicked", lambda _b: self._start_enroll())
+        btn_box.append(self.finger_add_btn)
+
+        self.finger_delete_btn = Gtk.Button(label="Delete This Fingerprint",
+                                            css_classes=["destructive-action"])
+        self.finger_delete_btn.connect("clicked", self.on_delete_one_finger)
+        btn_box.append(self.finger_delete_btn)
+
+        self.cancel_enroll_btn = Gtk.Button(label="Cancel")
         self.cancel_enroll_btn.connect("clicked", self.on_cancel_enroll)
         btn_box.append(self.cancel_enroll_btn)
+        return page
 
-        # Track enrolled state
-        self._has_enrolled_fingers = False
+    def _sync_enroll_ui(self):
+        """Make the tiles and buttons match the current state.
 
-    def on_enroll_clicked(self, btn):
-        """Handle enroll button — confirm re-enroll if fingers already exist."""
-        log.info(f"User clicked Enroll (has_enrolled={self._has_enrolled_fingers})")
-        if self._has_enrolled_fingers:
-            dialog = Adw.AlertDialog(
-                heading="Fingerprints already enrolled",
-                body="You already have fingerprints enrolled. Enrolling a new finger "
-                     "will add to the existing ones. To start fresh, delete all first.",
-            )
-            dialog.add_response("cancel", "Cancel")
-            dialog.add_response("add", "Add Another Finger")
-            dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
-            dialog.connect("response", self._on_reenroll_confirmed)
-            dialog.present(self)
-        else:
-            self._start_enroll()
+        Never changes which page is shown, so a refresh can run at any time.
+        """
+        busy = self._enrolling or self._verifying or self._deleting
 
-    def _on_reenroll_confirmed(self, dialog, response):
-        log.info(f"Re-enroll dialog response: {response}")
-        if response == "add":
-            self._start_enroll()
+        self.finger_grid.set_sensitive(self._driver_ready and not busy)
+        for finger_id, (tile, box, label) in self._finger_tiles.items():
+            enrolled = finger_id in self._enrolled_fingers
+            name = FINGER_NAMES[finger_id]
+            state = f"{name}: {'enrolled' if enrolled else 'not enrolled'}"
+            box.set_css_classes(["cs-enrolled"] if enrolled else ["dim-label"])
+            label.set_css_classes(["caption-heading" if enrolled else "caption"])
+            tile.set_tooltip_text(state)
+            tile.update_property([Gtk.AccessibleProperty.LABEL], [state])
+
+        self.verify_btn.set_sensitive(bool(self._enrolled_fingers) and not busy)
+        # Stays available during a verify: Delete All stops it first.
+        self.delete_btn.set_sensitive(
+            bool(self._enrolled_fingers) and not self._enrolling and not self._deleting
+        )
+
+        enrolled = self._selected_finger in self._enrolled_fingers
+        self.finger_title.set_label(FINGER_NAMES.get(self._selected_finger, ""))
+        self.finger_state.set_label(
+            "Enrolled" if enrolled else "Not enrolled. Adding it takes 15 touches."
+        )
+        self.finger_icon.set_css_classes(
+            ["cs-finger-icon", "cs-enrolled"] if enrolled else ["cs-finger-icon"]
+        )
+        if not self._enrolling:  # otherwise it shows the touches so far
+            self.finger_icon.set_fraction(1.0 if enrolled else 0.0)
+        self.finger_back_btn.set_visible(not self._enrolling)
+        self.cancel_enroll_btn.set_visible(self._enrolling)
+        self.finger_add_btn.set_visible(not enrolled and not self._enrolling)
+        self.finger_delete_btn.set_visible(enrolled and not self._enrolling)
+        self.finger_add_btn.set_sensitive(self._driver_ready and not busy)
+        self.finger_delete_btn.set_sensitive(self._driver_ready and not busy)
+
+    def _select_finger(self, finger_id):
+        self._selected_finger = finger_id
+        self.finger_icon.set_fraction(
+            1.0 if finger_id in self._enrolled_fingers else 0.0, animate=False
+        )
+        self.enroll_progress.set_visible(False)
+        self._sync_enroll_ui()
+        self.enroll_stack.set_visible_child_name("finger")
+        self.finger_back_btn.grab_focus()
+
+    def _show_finger_grid(self):
+        self.enroll_progress.set_visible(False)
+        self.enroll_stack.set_visible_child_name("grid")
+        if self._selected_finger:
+            self._finger_tiles[self._selected_finger][0].grab_focus()
 
     def _start_enroll(self):
-        idx = self.finger_dropdown.get_selected()
-        finger_id = FINGERS[idx][0]
-        finger_name = FINGERS[idx][1]
+        finger_id = self._selected_finger
+        finger_name = FINGER_NAMES[finger_id]
 
         log.info(f"Starting enrollment: finger={finger_id} ({finger_name})")
         self.enroll_progress.set_visible(True)
         self.enroll_progress.set_fraction(0)
         self.enroll_progress.set_text(f"Preparing {finger_name}...")
-        self.enroll_btn.set_sensitive(False)
-        self.cancel_enroll_btn.set_visible(True)
         self._enroll_cancel = False
+        self._last_enrolled_finger = finger_id
+        self._enrolling = True
+        self.cancel_enroll_btn.set_sensitive(True)
+        self._sync_enroll_ui()
 
         def do_enroll():
             try:
-                # Only delete existing enrollment for this finger if it's already enrolled
-                # (avoids a second unnecessary polkit password prompt on first enrollment)
-                enrolled = get_enrolled_fingers()
-                if finger_id in enrolled:
-                    log.info(f"Finger {finger_id} already enrolled — deleting before re-enroll")
-                    run_cmd(["fprintd-delete", os.environ.get("USER", "nobody"), finger_id], timeout=5)
-                else:
-                    log.debug(f"Finger {finger_id} not enrolled — skipping delete")
-
                 self._enroll_progress_text = f"Enrolling {finger_name}... Touch the scanner NOW"
                 GLib.idle_add(lambda: (self.enroll_progress.set_text(self._enroll_progress_text), False)[-1])
 
@@ -946,6 +1437,8 @@ class CS9711Window(Adw.ApplicationWindow):
                     ["fprintd-enroll", "-f", finger_id],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
                 )
+                if self._enroll_cancel:  # cancelled before the process existed
+                    self._enroll_process.terminate()
                 touch_count = 0
                 for line in self._enroll_process.stdout:
                     if self._enroll_cancel:
@@ -993,13 +1486,21 @@ class CS9711Window(Adw.ApplicationWindow):
                     elif "enroll-failed" in low or "enroll-unknown-error" in low:
                         GLib.idle_add(self._enroll_done, "Enrollment failed — try again", False)
                         return
+                    elif "enroll-duplicate" in low:
+                        GLib.idle_add(
+                            self._enroll_done,
+                            "This fingerprint is already saved — use a different finger", False,
+                        )
+                        return
                     elif "enroll-data-full" in low:
                         GLib.idle_add(self._enroll_done, "Storage full — delete old prints first", False)
                         return
                     # Ignore noise: fprintd debug lines like "ListEnrolledFingers failed"
 
                 self._enroll_process.wait()
-                if self._enroll_process.returncode == 0:
+                if self._enroll_cancel:
+                    GLib.idle_add(self._enroll_done, "Cancelled", False)
+                elif self._enroll_process.returncode == 0:
                     GLib.idle_add(self._enroll_done, "Enrollment complete!", True)
                 else:
                     GLib.idle_add(self._enroll_done, "Enrollment failed", False)
@@ -1012,50 +1513,69 @@ class CS9711Window(Adw.ApplicationWindow):
     def _enroll_update(self, fraction, text):
         self.enroll_progress.set_fraction(fraction)
         self.enroll_progress.set_text(text)
+        self.finger_icon.set_fraction(fraction)
         return False
 
     def _enroll_done(self, message, success):
         log.info(f"Enrollment finished: success={success} message={message!r}")
-        self.enroll_progress.set_fraction(1.0 if success else 0)
-        self.enroll_btn.set_sensitive(True)
-        self.cancel_enroll_btn.set_visible(False)
         self._enroll_process = None
         if success:
+            self.enroll_progress.set_fraction(1.0)
             self.enroll_progress.set_text("All 15 touches done! Enrollment saved.")
-            self.refresh_all()
-            # Ask user if they want to verify
-            dialog = Adw.AlertDialog(
-                heading="Enrollment complete!",
-                body="All 15 touches recorded successfully.\n\n"
-                     "Would you like to do a quick verification touch to confirm "
-                     "your fingerprint is working?",
-            )
-            dialog.add_response("skip", "Skip")
-            dialog.add_response("verify", "Verify Now")
-            dialog.set_response_appearance("verify", Adw.ResponseAppearance.SUGGESTED)
-            dialog.connect("response", self._on_post_enroll_verify_response)
-            dialog.present(self)
+            self.cancel_enroll_btn.set_sensitive(False)
+            # Let the last lines turn green before leaving the page.
+            self.finger_icon.set_fraction(1.0)
+            GLib.timeout_add(FingerprintProgress.DURATION_MS + 250, self._enroll_saved)
         else:
+            self._enrolling = False
+            self._sync_enroll_ui()  # turns the lines back to grey
+            self.enroll_progress.set_fraction(0)
             self.enroll_progress.set_text(message)
             self.show_toast(message)
+        return False
+
+    def _enroll_saved(self):
+        self._enrolling = False
+        # Shown right away; the refresh below confirms it with fprintd.
+        self._enrolled_fingers.add(self._last_enrolled_finger)
+        self._sync_enroll_ui()
+        self._show_finger_grid()
+        self.enroll_progress.set_visible(True)
+        self.refresh_all()
+        # Ask user if they want to verify
+        finger = FINGER_NAMES[self._last_enrolled_finger].lower()
+        dialog = Adw.AlertDialog(
+            heading="Enrollment complete!",
+            body="All 15 touches recorded successfully.\n\n"
+                 "Would you like to do a quick verification touch to confirm "
+                 f"your {finger} is working?",
+        )
+        dialog.add_response("skip", "Skip")
+        dialog.add_response("verify", "Verify Now")
+        dialog.set_response_appearance("verify", Adw.ResponseAppearance.SUGGESTED)
+        dialog.connect("response", self._on_post_enroll_verify_response)
+        dialog.present(self)
         return False
 
     def _on_post_enroll_verify_response(self, dialog, response):
         log.info(f"Post-enroll verify dialog response: {response}")
         if response == "verify":
-            self.show_toast("Touch the scanner once to verify...")
-            self.enroll_progress.set_text("Verification — touch the scanner once...")
+            finger = FINGER_NAMES[self._last_enrolled_finger].lower()
+            self.show_toast(f"Touch the scanner once with your {finger}...")
+            self.enroll_progress.set_text(f"Verification — touch once with your {finger}...")
             self._auto_verify_after_enroll()
         else:
             self.show_toast("Enrollment saved — you're all set!")
             self.enroll_progress.set_text("Enrollment saved.")
 
     def _auto_verify_after_enroll(self):
-        """Auto-verify after enrollment to confirm the fingerprint works."""
-        self.verify_btn.set_sensitive(False)
+        """Auto-verify after enrollment to confirm the new fingerprint works."""
+        self._verifying = True
+        self._sync_enroll_ui()
+        finger_id = self._last_enrolled_finger
 
         def do_verify():
-            rc, out, err = run_cmd(["fprintd-verify"], timeout=30)
+            rc, out, err = run_cmd(["fprintd-verify", "-f", finger_id], timeout=30)
             combined = f"{out}\n{err}".lower()
             if "verify-match" in combined:
                 GLib.idle_add(self._post_enroll_verify_done, True)
@@ -1066,7 +1586,8 @@ class CS9711Window(Adw.ApplicationWindow):
         return False  # don't repeat
 
     def _post_enroll_verify_done(self, success):
-        self.verify_btn.set_sensitive(True)
+        self._verifying = False
+        self._sync_enroll_ui()
         if success:
             self.enroll_progress.set_text("Fingerprint verified! Everything is working.")
             self.enroll_progress.set_fraction(1.0)
@@ -1090,11 +1611,14 @@ class CS9711Window(Adw.ApplicationWindow):
         log.info("User clicked Test Verify")
         self.enroll_progress.set_visible(True)
         self.enroll_progress.set_fraction(0)
-        self.enroll_progress.set_text("Touch the scanner to verify...")
-        self.verify_btn.set_sensitive(False)
+        self.enroll_progress.set_text("Touch the scanner with any enrolled finger...")
+        self._verifying = True
+        self._sync_enroll_ui()
 
         def do_verify():
-            rc, out, err = run_cmd(["fprintd-verify"], timeout=30)
+            # "any" checks all enrolled fingers, as pam_fprintd does at login.
+            # Without -f, fprintd-verify checks only the first one it lists.
+            rc, out, err = run_cmd(["fprintd-verify", "-f", "any"], timeout=30)
             combined = f"{out}\n{err}".lower()
             if "verify-match" in combined:
                 GLib.idle_add(self._verify_done, "Fingerprint verified!", True)
@@ -1110,8 +1634,48 @@ class CS9711Window(Adw.ApplicationWindow):
         log.info(f"Verify result: success={success} message={message!r}")
         self.enroll_progress.set_text(message)
         self.enroll_progress.set_fraction(1.0 if success else 0)
-        self.verify_btn.set_sensitive(True)
+        self._verifying = False
+        self._sync_enroll_ui()
         self.show_toast(message)
+        return False
+
+    def on_delete_one_finger(self, btn):
+        finger_id = self._selected_finger
+        name = FINGER_NAMES[finger_id].lower()
+        log.info(f"User clicked Delete This Fingerprint ({finger_id})")
+        dialog = Adw.AlertDialog(
+            heading=f"Delete your {name}?",
+            body="Your other fingerprints are kept. You can add this finger again at any time.",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", self._on_delete_one_confirmed, finger_id)
+        dialog.present(self)
+
+    def _on_delete_one_confirmed(self, dialog, response, finger_id):
+        if response != "delete":
+            return
+        self._deleting = True
+        self._sync_enroll_ui()
+
+        def do_delete():
+            ok, message = delete_enrolled_finger(finger_id)
+            GLib.idle_add(self._delete_one_done, finger_id, ok, message)
+
+        threading.Thread(target=do_delete, daemon=True).start()
+
+    def _delete_one_done(self, finger_id, ok, message):
+        self._deleting = False
+        if ok:
+            self._enrolled_fingers.discard(finger_id)
+        self._sync_enroll_ui()
+        if ok:
+            self._show_finger_grid()
+            self.show_toast(f"{FINGER_NAMES[finger_id]} deleted")
+        else:
+            self.show_toast(f"Delete failed: {message}")
+        self.refresh_all()
         return False
 
     def on_delete_fingers(self, btn):
@@ -1129,7 +1693,8 @@ class CS9711Window(Adw.ApplicationWindow):
     def _on_delete_confirmed(self, dialog, response):
         if response != "delete":
             return
-        self.delete_btn.set_sensitive(False)
+        self._deleting = True
+        self._sync_enroll_ui()
 
         def do_delete():
             user = os.environ.get("USER", "nobody")
@@ -1159,11 +1724,13 @@ class CS9711Window(Adw.ApplicationWindow):
                 log.warning(f"Delete attempt {attempt + 1}/3 got AlreadyInUse — retrying in 2s")
                 time.sleep(2)
             def _done():
-                self.delete_btn.set_sensitive(True)
+                self._deleting = False
                 if rc == 0:
+                    self._enrolled_fingers.clear()
                     self.show_toast("All fingerprints deleted")
                 else:
                     self.show_toast(f"Delete failed: {msg}")
+                self._sync_enroll_ui()
                 self.refresh_all()
                 return False
             GLib.idle_add(_done)
@@ -1355,7 +1922,9 @@ ETC={PAM_DIR}; MARK="{PAM_MARK}"
 for f in "$ETC"/*; do
   [ -f "$f" ] || continue
   grep -q "$MARK" "$f" || continue
-  sed -i -E 's/(pam_fprintd\\.so)[^#]*/\\1 max-tries={max_tries} timeout={timeout} /' "$f"
+  [ "${{f##*/}}" = gdm-password ] && continue  # own timeout, see _gdm_login_cmd
+  t={timeout}; [ "${{f##*/}}" = cinnamon ] && t={min(timeout, CINNAMON_MAX_TIMEOUT)}
+  sed -i -E "s/(pam_fprintd\\.so)[^#]*/\\1 max-tries={max_tries} timeout=$t /" "$f"
 done
 for cf in common-auth common-auth-pc; do
   [ -f "$ETC/$cf" ] && grep -q pam_fprintd "$ETC/$cf" && sed -i '/pam_fprintd/d' "$ETC/$cf"
@@ -1428,12 +1997,11 @@ true''')
             to = int(self.timeout_adj.get_value())
         except Exception:
             mt, to = 7, 30
-        cmd = pam_toggle_cmd(name, enable, mt, to)
         row.set_sensitive(False)
         row.set_subtitle("Applying…")
 
         def work():
-            rc, out, err = run_as_root(cmd)
+            rc, out, err = apply_auth_toggle(name, enable, mt, to)
             GLib.idle_add(self._after_auth_toggle, name, enable, rc, err)
 
         threading.Thread(target=work, daemon=True).start()
@@ -1836,11 +2404,9 @@ true''')
         """
         fields = dict(
             application_name="CS9711 Fingerprint Manager",
-            application_icon=APP_ID,
+            application_icon="cs9711-manager",  # assets/cs9711-manager.svg
             version=APP_VERSION,
             developer_name=APP_AUTHOR,
-            # libadwaita renders "Name <mail>" as a mailto link in the credits
-            developers=[f"{APP_AUTHOR} <{APP_AUTHOR_EMAIL}>"],
             license_type=Gtk.License.MIT_X11,
             website=PROJECT_URL,
             issue_url=f"{PROJECT_URL}/issues",
@@ -1854,7 +2420,8 @@ true''')
             ),
         )
         def links(d):
-            d.add_link("Developer on GitHub", AUTHOR_URL)
+            d.add_credit_section("Author", [APP_AUTHOR])
+            d.add_credit_section("Contributors", CONTRIBUTORS)
             d.add_link("Report an issue", f"{PROJECT_URL}/issues")
             d.add_link("Upstream driver", "https://github.com/archeYR/libfprint-CS9711")
 
@@ -1967,7 +2534,6 @@ true''')
         threading.Thread(target=do_refresh, daemon=True).start()
 
     def _apply_refresh(self, scanner, driver, health, fingers, delay, max_tries, timeout, auth_locs):
-        friendly_fingers = [FINGER_NAMES.get(f, f) for f in fingers]
         broken = (not driver) and health[0] == "broken"
 
         # ---- hero card: headline states the ONE thing that matters ----
@@ -2041,21 +2607,10 @@ true''')
         else:
             self.health_banner.set_revealed(False)
 
-        # Enrollment status banner + button label
-        if fingers:
-            self._has_enrolled_fingers = True
-            self.enroll_btn.set_label("Add Another Finger")
-            self.enroll_status_row.set_title("Enrolled")
-            self.enroll_status_row.set_subtitle(
-                f"{len(fingers)} finger(s): {', '.join(friendly_fingers)}"
-            )
-        else:
-            self._has_enrolled_fingers = False
-            self.enroll_btn.set_label("Enroll")
-            self.enroll_status_row.set_title("Not Enrolled")
-            self.enroll_status_row.set_subtitle(
-                "No fingerprints enrolled — click Enroll to get started"
-            )
+        # Enrollment tiles
+        self._enrolled_fingers = set(fingers)
+        self._driver_ready = driver
+        self._sync_enroll_ui()
 
         # Scan settings
         self.delay_adj.set_value(delay)

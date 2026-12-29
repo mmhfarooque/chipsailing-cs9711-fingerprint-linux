@@ -7,6 +7,14 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [2.3.3] - 2026-12-29
+
+**The Lock screen switch works on Linux Mint 27 and other systems with Cinnamon 6.8 or later.**
+
+### Fixed
+- **Fingerprint unlock can be turned on for Cinnamon's new lock screen** (reported by @Albion2402, issue #16). Since 6.8 the lock screen is part of Cinnamon and uses the PAM service `cinnamon`, which the GUI, `install.sh` and the `.deb` did not know, so the switch went straight back to Off.
+- On that lock screen the fingerprint timeout is at most 10 seconds, whatever is set in the GUI, because the password field only appears once it runs out.
+
 ## [2.3.0] - 2026-12-29
 
 **openSUSE `sudo`, Omarchy Shell, and three community fixes.** Install-tested in clean VMs of openSUSE Tumbleweed, Fedora 45, Ubuntu 26.04 and Arch (without a scanner attached).
@@ -21,7 +29,130 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Arch package replaces the stock `libfprint` instead of conflicting with it, by @thankarezos (#10), and builds on a clean system (`glib2-devel` was missing from `makedepends`).
 
 ### Known issue
-- **The `.deb` places fingerprint too early in the login files on Debian/Ubuntu** (reported and fixed by @gavindi in their fork). A successful touch can skip the disabled-login (`pam_nologin`) and root checks of the display manager. This release therefore ships without packages; use `./install.sh`, which places the line correctly.
+- **The `.deb` places fingerprint too early in the login files on Debian/Ubuntu** (reported and fixed by @gavindi in their fork). A successful touch can skip the disabled-login (`pam_nologin`) and root checks of the display manager. This release therefore shipped without packages. Fixed in 2.3.3.
+
+> Versions 2.2.6 to 2.3.2 dated 2026-11-02 to 2026-12-23 below were released on [@gavindi's fork](https://github.com/gavindi/chipsailing-cs9711-fingerprint-linux) and reach this repository with 2.3.3. The fork's 2.3.0 is a different release from the 2.3.0 above.
+
+## [2.3.2] - 2026-12-23
+
+**Packages are built when you ask for them, for the version you pick.**
+
+### Changed
+- **Pushing a tag no longer starts a package build.** Start one from GitHub: Actions > Packages > Run workflow, then pick the version under "Use workflow from" > Tags. This works for 2.3.2 and later.
+
+### Fixed
+- `build-rpm.sh` always builds in `~/rpmbuild`, where it puts the sources, instead of relying on the distro's default folder.
+
+## [2.3.1] - 2026-12-23
+
+**The fingerprint image fills in as you enroll, and `.deb` and `.rpm` packages are built automatically.**
+
+### Added
+- **GitHub builds the packages for each version tag**: `.deb` for Ubuntu 24.04, 26.04 and 26.10 and Debian 13, `.rpm` for Fedora 44 and 45 and openSUSE Tumbleweed. Each one is test-installed, then attached to a draft release. A tag that does not match `VERSION`, the RPM spec and the PKGBUILD is refused.
+
+### Changed
+- **The fingerprint image shows enrollment progress.** Its lines turn from grey to green with each accepted touch, and go back to grey if enrollment is cancelled or fails. An enrolled finger opens fully green.
+- The finger tiles use the same drawing, based on the app icon, instead of the desktop theme's fingerprint icon.
+
+### Fixed
+- **The `.deb` declares the libraries the driver needs, including OpenCV.** Before, it could be installed on a system without the right OpenCV version, where the driver does not load.
+
+## [2.3.0 (fork)] - 2026-12-23
+
+**Choose fingers from a grid that shows which ones are enrolled, and delete them one at a time.**
+
+### Added
+- **Delete a single fingerprint.** Click an enrolled finger, then **Delete This Fingerprint**. The others are kept. Before, the GUI could only delete all of them.
+
+### Changed
+- **All ten fingers are shown as tiles, with enrolled ones highlighted in green.** Click a finger to add or delete it. This replaces the text list of enrolled fingers and the separate "Finger to enroll" dropdown. The design follows [fingwit](https://github.com/xapp-project/fingwit).
+- To redo an enrolled finger, delete it and add it again.
+- **The credit footer is gone from the main window.** The About window credits Mahmud Farooque as the author and Gavin Graham as a contributor, and links to the project website and issues.
+
+### Fixed
+- **Re-enrolling a finger no longer deletes all the others.** The GUI ran `fprintd-delete <user> <finger>` first, but that tool takes a list of usernames, so it deleted every fingerprint of the user.
+- **The window grows when a progress bar, notice or banner appears**, instead of showing a scroll bar.
+- The About window shows the app icon instead of a "missing icon" symbol.
+- Enrolling a fingerprint that is already saved now says so, and cancelling is reported as "Cancelled". Both used to show "Enrollment failed".
+
+## [2.2.13] - 2026-12-23
+
+**The update guard installs on systems without `/usr/local/bin`, and the README's KDE Wallet advice is correct for KDE Frameworks 6.29 and newer.**
+
+### Changed
+- **The KDE Wallet section of the README is up to date** (reported by @popy2k14, issue #5). KDE Frameworks 6.29 removed the `pamOpen` call that autokdewallet relied on, so copies installed before 2026-11-09 no longer unlock the wallet there. @popy2k14's fix is now part of autokdewallet, and the README says who needs to reinstall, what the current version requires, and when to turn its service off. It also no longer says the wallet password is always secured by the TPM: that depends on the machine.
+
+### Fixed
+- **The update guard installs when `/usr/local/bin` does not exist** (reported by @pdapalma, issue #14), as on a fresh Kubuntu 26.04. `install.sh` and `reinstall.sh` now create the folder. Before 2.2.11 the missing folder stopped `install.sh` at step 7b; 2.2.11 and 2.2.12 finished with a warning, but without the guard or its package-manager hook. If you saw that warning, run `./reinstall.sh` to add them.
+
+## [2.2.12] - 2026-12-23
+
+**Test Verify checks every enrolled finger, not just one.**
+
+### Fixed
+- **Test Verify accepts any enrolled finger** (reported by @mqatgit, issue #11). The GUI ran `fprintd-verify` without naming a finger, and that tool then checks only the first one it lists, so every other finger showed "No match". It now asks for any enrolled finger, the same request `pam_fprintd` makes at login.
+- **The check offered after enrolling tests the finger you just enrolled.** It had the same problem, and could report a failure for a finger that had enrolled correctly. The prompt now names the finger to touch.
+- The install messages and README suggest `fprintd-verify -f any` for the same reason.
+
+## [2.2.11] - 2026-12-23
+
+**The update guard is installed even if a later install step fails, and the install scripts no longer stop silently.**
+
+### Changed
+- **The update guard is installed right after the driver, before anything else that can fail** (suggested by @popy2k14, issue #3). 2.2.6 fixed the specific lookup that aborted `install.sh` / `reinstall.sh`, but the guard and package-manager hook still came near the end, so any other failure, such as `fprintd` not restarting, left a working driver without protection from system updates. A guard that cannot be installed is now a warning and no longer stops the remaining steps.
+
+### Fixed
+- **The version number is correct again.** The 2.2.10 tag still carried 2.2.9 in `VERSION`, the PKGBUILD and the RPM spec, so the GUI and any packages built from it report 2.2.9.
+- **`install.sh` and `reinstall.sh` no longer stop without saying so.** If either ends early, it now prints the exit code and, where known, the line, and that later steps were skipped.
+- **`install.sh` no longer aborts silently when updating an existing driver checkout whose `origin/HEAD` is not set.** Same `pipefail` trap as issue #3: the script ended before reaching its own fallback. Recent git versions set `origin/HEAD` on fetch and were not affected.
+
+## [2.2.10] - 2026-12-23
+
+**Fingerprint login is back on GNOME 51 for Ubuntu and Debian, as an opt-in switch.**
+
+### Fixed
+- **Fingerprint login is available again on GNOME 51 (Ubuntu/Debian).** 2.2.7 removed the `pam_fprintd` line from `gdm-password` on the grounds that GDM runs `gdm-fingerprint` alongside it. That holds for the lock screen, and for login up to GNOME 50, but GNOME Shell 51 no longer offers fingerprint at login, so that line was the only thing providing it. On GNOME 51+ the GUI's **Login screen** switch now adds fingerprint to `gdm-password` for login only: unlocking skips it, so typed passwords on the lock screen are not delayed. At login the fingerprint is asked for first, and a typed password waits until that times out, now at most 5 seconds instead of 30. It is opt-in: turn the switch on to get fingerprint login back. The switch also showed "On" there when it had no effect.
+
+## [2.2.9] - 2026-12-23
+
+**The app icon is no longer blank in the GNOME launcher.**
+
+### Fixed
+- **The app icon shows on GNOME again** (reported by @dishanagalawatta, issue #15). `assets/cs9711-manager.svg` began with an XML declaration and a long comment, which put `<svg` at byte 380. GdkPixbuf, which GNOME Shell uses for launcher icons, detects SVG by content and only looks near the start of the file, so it took the icon for generic XML and refused to load it. `<svg` is now the first thing in the file; the artwork is unchanged.
+
+## [2.2.8] - 2026-12-23
+
+**Two login security fixes — the .deb could let a fingerprint match skip the disabled-login and root checks, and the GUI's off switch could leave a stack needing no credential — plus working Login and Lock screen switches on Ubuntu GNOME.**
+
+### Fixed
+- **Security: the .deb no longer places fingerprint above the login pre-checks on Debian/Ubuntu.** Its postinst did not recognise the `@include common-auth` form and fell back to the top of the file, so in display-manager stacks a successful touch skipped `pam_nologin` and the `user != root` check. It also missed the `pam_fprintd` line that `/etc/pam.d/gdm-fingerprint` already ships, and added a second one there. The postinst now uses `install.sh`'s detection and insertion point. Installing this version also repairs earlier installs: the extra `gdm-fingerprint` line is removed, and misplaced lines in other services are moved, keeping their max-tries/timeout.
+- **Security: turning a fingerprint switch off can no longer leave a login stack that needs no credential.** On distros that ship a fingerprint-only service in `/usr/lib/pam.d` with `auth required pam_fprintd.so`, the GUI's off switch deleted that line, and the remaining stack could succeed without a fingerprint or password. The line is now replaced with `pam_deny`. Overrides written by earlier versions are repaired the next time any switch or "Apply PAM Settings" is used.
+- **The GUI's Login screen and Lock screen switches now work on Ubuntu/Debian GNOME.** Switching either one off did nothing, because both share `/etc/pam.d/gdm-fingerprint` and there is no vendor copy to override. They now use GNOME's own `enable-fingerprint-authentication` setting and are independent: Login screen sets it in `/etc/gdm3/greeter.dconf-defaults` for all users and applies from the next time the login screen starts; Lock screen sets it for the current user only and needs no password.
+
+## [2.2.7] - 2026-12-23
+
+**Typed passwords log in immediately again on GNOME machines upgraded from older versions.**
+
+### Fixed
+- **Password login on GNOME no longer waits for the fingerprint timeout on upgraded installs.** 2.2.6 stopped writing a `pam_fprintd` line to `/etc/pam.d/gdm-password` but left an existing one in place, so a typed password was still held for up to 30 seconds. `install.sh`, `reinstall.sh` (and so the GUI's Rebuild), the .deb postinst and the GUI's fingerprint switches now remove it. Only the line tagged `# cs9711-managed` is deleted, and only when `gdm-fingerprint` exists; fingerprint login continues through that service.
+
+## [2.2.6] - 2026-11-02
+
+**Community PRs — Omarchy Shell lock-screen support, a package that actually replaces libfprint on Arch, and the silent abort that could skip the update guard — plus GNOME lock-screen and window-sizing fixes.**
+
+### Added
+- `patches/cs9711-scan-cancel-cleanup.patch` — upstream driver commit `256ad3d` ("Fix CS9711 scan cancellation cleanup", 2026-09-20), which is so far only on archeYR's `cs9711-rebase-testing` branch. A cancelled scan now completes the scan state machine instead of failing it as a read error, deactivation waits for an in-flight scan, and the post-scan command is sent only if a scan started. `install.sh`, `reinstall.sh` (and so the GUI's Rebuild), `build-deb.sh`, the PKGBUILD and the RPM spec all apply it after the retry-delay patch; `scripts/build-in-container.sh` applies it too and fails if it no longer applies, so the distro build matrix catches drift. Shared logic is in `helpers/scan-cancel-patch.sh` (PKGBUILD and spec carry inline copies). Idempotent and non-fatal: `cs9711_scan_error_action` is the done-marker, so reruns and an upstream merge are no-ops, and a patch that stops applying is warned about rather than aborting the install.
+- **Omarchy Shell lock-screen support** (@kazuhidet, PR #13). The installer and the GUI's **Lock screen** switch now manage a dedicated `/etc/pam.d/omarchy-lock-fingerprint` stack (`auth required pam_fprintd.so`, `account include system-local-login`), because Omarchy Shell starts its own fingerprint-only PAM conversation and does not consult the login or hyprlock stacks. It is written only when Omarchy Shell is detected (`omarchy-shell` on `PATH` or `/etc/pam.d/omarchy-lock-password` present), removed entirely when the switch is turned off, and receives the configured max-tries/timeout like every other location. An existing standard Omarchy fingerprint stack is adopted after an `omarchy-lock-fingerprint.cs9711-backup` copy is saved; a custom stack is refused rather than rewritten. Targets Omarchy Shell, not older Hyprlock-based Omarchy releases.
+- **The GUI recognises the scanner under its second USB ID** (@kazuhidet, PR #13). `2541:9711` is accepted alongside `2541:0236` in both the sysfs scan and the `lsusb` fallback. The driver already listed both IDs; the manager did not, so a supported reader was reported as not connected.
+
+### Changed
+- **The window opens at its measured content size.** The hardcoded `1120×720` default is gone — and it was already slightly too small for the real content. The window now takes its natural size from the live theme, font and icon metrics, capped at 85% of the monitor work area, with the existing 440×600 manual floor and scrolling as the fallback. (UI-Dimensions branch)
+
+### Fixed
+- **The GNOME Lock screen switch no longer writes to `gdm-password`.** The GUI's service table was missing `gdm-fingerprint`, so on stock Ubuntu/GNOME the switch injected a `sufficient` line above `@include common-auth` in `gdm-password`. GNOME runs `gdm-password` and `gdm-fingerprint` in parallel, so that copy could never claim the reader and every password unlock blocked for the full 30-second timeout; the `sufficient` hit also skipped `pam_gnome_keyring`'s password capture. With `gdm-fingerprint` in the list the native short-circuit engages, `gdm-password` is left alone, and the location status reports correctly.
+- **The .deb postinst now mirrors `install.sh` for GNOME.** It no longer enables `gdm-password` for either login or lock screen; the lock screen uses `gdm-fingerprint`.
+- **`install.sh` / `reinstall.sh` no longer abort silently before installing the update guard** (@popy2k14, PR #4). `find /usr/local -name 'FPrint-2.0.typelib' | head -1` exits 1 if any directory it walks is unreadable — routine when another package owns a root-only directory under `/usr/local` — and `set -e -o pipefail` turned that into a silent exit immediately after "Installed to …". The driver was installed, but the guard, the package-manager hook and the `fprintd` restart were skipped, leaving exactly the "working driver, no hook, PAM by hand" state described in 2.2.5. The lookup is now `find … -print -quit 2>/dev/null || true`, so a best-effort search can never be fatal.
+- **The Arch package actually replaces libfprint** (@thankarezos, PR #10, tested on EndeavourOS). `libfprint` was listed in `depends` while the package tried to replace it, so pacman could keep or pull back the stock library. It is gone from `depends`; the package now declares `provides=('libfprint' 'libfprint-2.so=2-64')` and `conflicts=('libfprint' 'libfprint-cs9711-rebase-git')`. OpenCV moved from `makedepends` to `depends` because the built driver links it at runtime, `fprintd` became an optdepend (needed only for enrol/verify), and MIT was dropped from `license` since only the LGPL-2.1-or-later driver is packaged. `makepkg -Cfs` and `namcap` are clean, and `fprintd-verify` returns `verify-match`.
 
 ## [2.2.5] - 2026-08-08
 

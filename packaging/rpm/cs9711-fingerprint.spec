@@ -1,5 +1,5 @@
 Name:           cs9711-fingerprint
-Version:        2.3.0
+Version:        2.3.3
 Release:        1%{?dist}
 Summary:        Chipsailing CS9711 USB fingerprint scanner driver for Linux
 License:        LGPL-2.1-or-later AND MIT
@@ -39,6 +39,16 @@ fi
 cd libfprint-CS9711
 sed -i 's/#define CS9711_DEFAULT_RESET_SLEEP.*/#define CS9711_DEFAULT_RESET_SLEEP  1500/' \
     libfprint/drivers/cs9711/cs9711.c
+# Scan-cancellation fix from upstream's testing branch (256ad3d) — inline copy
+# of helpers/scan-cancel-patch.sh; the patch ships in Source0. Non-fatal, and a
+# no-op once upstream merges it.
+if grep -q 'cs9711_scan_error_action' libfprint/drivers/cs9711/cs9711.c; then
+    :
+elif git apply --check ../patches/cs9711-scan-cancel-cleanup.patch 2>/dev/null; then
+    git apply ../patches/cs9711-scan-cancel-cleanup.patch
+else
+    echo "WARNING: scan-cancellation fix (upstream 256ad3d) not applied — building without it"
+fi
 # Make doctest optional (only needed for tests)
 sed -i "s/dependency('doctest', required: true)/dependency('doctest', required: false)/" \
     libfprint/sigfm/meson.build
@@ -108,7 +118,7 @@ fi
 echo ""
 echo "CS9711 fingerprint driver installed!"
 echo "  Enroll:  fprintd-enroll        (15 touches)"
-echo "  Test:    fprintd-verify"
+echo "  Test:    fprintd-verify -f any"
 echo "  GUI:     python3 /path/to/cs9711-manager.py"
 
 %postun
@@ -125,10 +135,52 @@ systemctl restart fprintd 2>/dev/null || true
 /usr/local/lib*/libfprint-2.so*
 
 %changelog
+* Tue Dec 29 2026 Gavin Graham <gavindi@gmail.com> - 2.3.3-1
+- Version sync with the project release; the 2.3.3 changes are in the GUI,
+  install.sh, the .deb and the Arch package
+
 * Tue Dec 29 2026 Mahmud Farooque <farooque7@gmail.com> - 2.3.0-1
 - openSUSE: opt-in helper for fingerprint in sudo and admin prompts
 - Omarchy Shell lock-screen support; installer no longer stops silently on an
   unreadable directory in /usr/local; Arch package replaces stock libfprint
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.3.2-1
+- build-rpm.sh always builds in ~/rpmbuild, where it puts the sources
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.3.1-1
+- Version sync with the project release; the 2.3.1 change is in the GUI,
+  which this package does not contain
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.3.0-1
+- Version sync with the project release; the 2.3.0 changes are in the GUI,
+  which this package does not contain
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.2.13-1
+- README: update the KDE Wallet section for KDE Frameworks 6.29 and newer
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.2.12-1
+- Post-install message suggests "fprintd-verify -f any", which checks all
+  enrolled fingers. The other 2.2.12 fixes are in the GUI, which this package
+  does not contain
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.2.11-1
+- Version sync with the project release; 2.2.10 was tagged without updating
+  this spec. The 2.2.10 and 2.2.11 changes are in the GUI, the install scripts
+  and the .deb, which this package does not contain
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.2.9-1
+- Version sync with the project release. The 2.2.9 fix is to the GUI's app
+  icon, which this package does not contain
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.2.8-1
+- Version sync with the project release. The 2.2.8 fixes are in the .deb
+  postinst and the GUI; this package contains neither
+
+* Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.2.7-1
+- Version sync with the project release. The 2.2.7 fix (removing a stale
+  fingerprint line from gdm-password) is in the installer, GUI and .deb; this
+  package does not configure PAM
+- Includes the scan-cancel cleanup driver patch added in 2.2.6
 
 * Fri Aug 08 2026 Mahmud Farooque <farooque7@gmail.com> - 2.2.5-1
 - The post scriptlet now verifies the linker actually resolves the packaged

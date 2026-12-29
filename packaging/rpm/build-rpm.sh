@@ -60,7 +60,9 @@ cp "$SCRIPT_DIR/cs9711-fingerprint.spec" "$HOME/rpmbuild/SPECS/"
 
 # Build
 echo "Building RPM..."
-rpmbuild -ba "$HOME/rpmbuild/SPECS/cs9711-fingerprint.spec"
+# Name the tree set up above: not every distro's rpmbuild defaults to ~/rpmbuild
+# (openSUSE has used /usr/src/packages), and then it cannot find the sources.
+rpmbuild --define "_topdir $HOME/rpmbuild" -ba "$HOME/rpmbuild/SPECS/cs9711-fingerprint.spec"
 
 echo ""
 echo "============================================"

@@ -10,6 +10,11 @@
 
 set -eo pipefail
 
+# Never stop silently (issue #3): set -e plus pipefail can end the script on a
+# command whose own error output was discarded.
+trap 'FAILED_LINE=$LINENO' ERR
+trap 'rc=$?; [ "$rc" -eq 0 ] || echo "reinstall.sh stopped before finishing (exit $rc${FAILED_LINE:+, line $FAILED_LINE}). Later steps were skipped." >&2' EXIT
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DRIVER_DIR="$SCRIPT_DIR/libfprint-CS9711"
 
@@ -41,6 +46,14 @@ if [ -n "$CURRENT_DELAY" ] && [ "$CURRENT_DELAY" -ge 500 ]; then
 else
     echo "  Re-applying retry delay patch (1500ms default)..."
     sed -i 's/#define CS9711_DEFAULT_RESET_SLEEP.*/#define CS9711_DEFAULT_RESET_SLEEP  1500/' "$CS9711_SRC"
+fi
+
+# Scan-cancellation fix from upstream's testing branch (256ad3d) — non-fatal
+source "$SCRIPT_DIR/helpers/scan-cancel-patch.sh"
+if apply_scan_cancel_patch "$DRIVER_DIR" "$SCRIPT_DIR/patches/cs9711-scan-cancel-cleanup.patch"; then
+    echo "  Scan-cancellation fix: $SCAN_CANCEL_STATUS"
+else
+    echo "  WARNING: scan-cancellation fix (upstream 256ad3d) no longer applies — building without it"
 fi
 
 # Make doctest optional
@@ -113,12 +126,6 @@ if [ -e "$INSTALLED_DIR/libfprint-2.so.2" ]; then
     fi
     echo "  Restore cache refreshed"
 fi
-echo ""
-
-# Restart and verify
-echo "[4/4] Restarting fprintd..."
-sudo systemctl restart fprintd
-sleep 2
 
 # Use SUDO_USER or PKEXEC_UID to find the real user when running via pkexec/sudo
 REAL_USER="${SUDO_USER:-${USER}}"
@@ -129,11 +136,30 @@ fi
 # Refresh the update guard + package-manager hooks — v2.1.0 taught them to
 # catch OpenCV upgrades, and an existing install only reruns install.sh rarely,
 # so the rebuild path is where users actually pick this up.
-REAL_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+# Do this as soon as the driver is installed and cached, before anything else
+# that can fail: users rely on the guard most, and an abort further down used to
+# leave a working driver with no protection from system updates (issue #3).
+REAL_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6 || true)
 source "$SCRIPT_DIR/helpers/install-guard.sh"
-install_update_guard_and_hooks "$(detect_pkg_family)" "${REAL_HOME:-$HOME}/.local/share/cs9711-manager/cs9711.log"
-sudo rm -f /var/lib/cs9711-fingerprint/BROKEN 2>/dev/null || true
-echo "  Update guard + package hooks refreshed"
+if install_update_guard_and_hooks "$(detect_pkg_family)" "${REAL_HOME:-$HOME}/.local/share/cs9711-manager/cs9711.log"; then
+    sudo rm -f /var/lib/cs9711-fingerprint/BROKEN 2>/dev/null || true
+    echo "  Update guard + package hooks refreshed"
+else
+    echo "  WARNING: update guard not refreshed — see the error above"
+fi
+echo ""
+
+# Older versions wrote our line into gdm-password, which blocks typed passwords
+# until the fingerprint timeout, on the lock screen too. Remove it, but keep the
+# login-only pair the GUI's Login screen switch adds for GNOME 51+.
+if [ -f "/etc/pam.d/gdm-password" ] && { [ -f "/etc/pam.d/gdm-fingerprint" ] || [ -f "/usr/lib/pam.d/gdm-fingerprint" ]; }; then
+  grep -q '# cs9711-managed login-only' /etc/pam.d/gdm-password || sudo sed -i '/# cs9711-managed/d' /etc/pam.d/gdm-password
+fi
+
+# Restart and verify
+echo "[4/4] Restarting fprintd..."
+sudo systemctl restart fprintd
+sleep 2
 
 if fprintd-list "$REAL_USER" 2>&1 | grep -qi "CS9711\|9711\|chipsailing"; then
     echo ""

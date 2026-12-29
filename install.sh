@@ -14,6 +14,11 @@
 
 set -eo pipefail
 
+# Never stop silently (issue #3): set -e plus pipefail can end the script on a
+# command whose own error output was discarded.
+trap 'FAILED_LINE=$LINENO' ERR
+trap 'rc=$?; [ "$rc" -eq 0 ] || echo "install.sh stopped before finishing (exit $rc${FAILED_LINE:+, line $FAILED_LINE}). Later steps were skipped." >&2' EXIT
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DRIVER_DIR="$SCRIPT_DIR/libfprint-CS9711"
 REPO_URL="https://github.com/archeYR/libfprint-CS9711.git"
@@ -169,6 +174,9 @@ configure_pam() {
 set -u
 ETC=/etc/pam.d; VENDOR=/usr/lib/pam.d; MARK="# cs9711-managed"
 INS="auth\tsufficient\tpam_fprintd.so\tmax-tries=7 timeout=30\t$MARK"
+# Cinnamon 6.8+ shows no password field until fingerprint gives up, and closes
+# the unlock dialog after 30 idle seconds, so its timeout has to be shorter.
+INS_CINNAMON="auth\tsufficient\tpam_fprintd.so\tmax-tries=7 timeout=10\t$MARK"
 # Native = a distro-shipped fprintd line (not one of ours — those carry MARK),
 # reachable from the service's own stack INCLUDING include/substack targets.
 # Two measurements on Fedora 44 forced this (2026-08-08):
@@ -201,7 +209,8 @@ ensure_copy(){ [ -f "$ETC/$1" ] || { [ -f "$VENDOR/$1" ] && cp -a "$VENDOR/$1" "
 # Anchors handled: auth include/substack <common stack> (openSUSE, Fedora,
 # Arch) and Debian/Ubuntu's @include common-auth.
 add_fp(){ ensure_copy "$1"; [ -f "$ETC/$1" ] || return 0; grep -q "$MARK" "$ETC/$1" && return 0
-  awk -v ins="$INS" '
+  local line="$INS"; [ "$1" = cinnamon ] && line="$INS_CINNAMON"
+  awk -v ins="$line" '
     { lines[NR]=$0
       if (!anchor && (($1=="@include" && $2 ~ /auth/) ||
                       ($1=="auth" && ($2=="include" || $2=="substack")))) anchor=NR
@@ -272,8 +281,9 @@ add_fp_plasmalogin
 # that short-circuits the stack on a successful touch, so the keyring never
 # gets the password and every saved credential looks lost — the GNOME twin of
 # the KWallet/pam_kwallet5 breakage this project hit on openSUSE. GNOME's own
-# fingerprint path is gdm-fingerprint, for both the login screen and the
-# unlock dialog, so nothing is lost by leaving gdm-password alone.
+# fingerprint path is gdm-fingerprint: for login and unlock up to GNOME 50, for
+# unlock only from GNOME 51. There, fingerprint login is opt-in through the
+# GUI's Login screen switch, because it delays typed passwords.
 # greetd-based logins (COSMIC's cosmic-greeter, tuigreet, regreet) name the
 # PAM service they authenticate users with in their own config, and it is NOT
 # always 'greetd': COSMIC 1.5.0 on Arch ships
@@ -308,10 +318,16 @@ if [ -f "$ETC/omarchy-lock-password" ] || command -v omarchy-shell >/dev/null 2>
     chmod 644 "$ETC/omarchy-lock-fingerprint"
   fi
 else
-  enable_loc kde-fingerprint kscreenlocker kscreenlocker_greet kde gdm-fingerprint cinnamon-screensaver mate-screensaver xfce4-screensaver light-locker
+  enable_loc kde-fingerprint kscreenlocker kscreenlocker_greet kde gdm-fingerprint cinnamon cinnamon-screensaver mate-screensaver xfce4-screensaver light-locker
 fi
 enable_loc sudo sudo-i
 enable_loc polkit-1 polkit-1-kde-1
+# Older versions wrote our line into gdm-password, which blocks typed passwords
+# until the fingerprint timeout, on the lock screen too. Remove it, but keep the
+# login-only pair the GUI's Login screen switch adds for GNOME 51+.
+if [ -f "$ETC/gdm-password" ] && { [ -f "$ETC/gdm-fingerprint" ] || [ -f "$VENDOR/gdm-fingerprint" ]; }; then
+  grep -q "$MARK login-only" "$ETC/gdm-password" || sed -i "/$MARK/d" "$ETC/gdm-password"
+fi
 # Per-service files are authoritative: drop any global fprintd from the common stack.
 for cf in common-auth common-auth-pc; do
   [ -f "$ETC/$cf" ] && grep -q pam_fprintd "$ETC/$cf" && sed -i '/pam_fprintd/d' "$ETC/$cf"
@@ -415,7 +431,7 @@ if [ -d "$DRIVER_DIR/.git" ]; then
     cd "$DRIVER_DIR"
     echo "  Existing repo found — pulling latest..."
     git fetch origin
-    DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@refs/remotes/origin/@@')
+    DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@refs/remotes/origin/@@' || true)
     if [ -z "$DEFAULT_BRANCH" ]; then
         DEFAULT_BRANCH=$(git branch -r | grep 'origin/HEAD' | sed 's@.*-> origin/@@' || echo "cs9711-rebase")
     fi
@@ -449,6 +465,18 @@ elif grep -q "CS9711_DEFAULT_RESET_SLEEP" "$CS9711_FILE"; then
 else
     fail "CS9711_DEFAULT_RESET_SLEEP not found — check driver version"
     exit 1
+fi
+
+# Scan-cancellation fix from upstream's testing branch (256ad3d) — non-fatal
+source "$SCRIPT_DIR/helpers/scan-cancel-patch.sh"
+if apply_scan_cancel_patch "$DRIVER_DIR" "$SCRIPT_DIR/patches/cs9711-scan-cancel-cleanup.patch"; then
+    if [ "$SCAN_CANCEL_STATUS" = applied ]; then
+        ok "Applied scan-cancellation fix (upstream 256ad3d)"
+    else
+        ok "Scan-cancellation fix already present"
+    fi
+else
+    warn "Scan-cancellation fix (upstream 256ad3d) no longer applies — building without it"
 fi
 
 # Make doctest optional (only needed for tests, not the driver itself)
@@ -538,6 +566,32 @@ if [ -e "$INSTALLED_DIR/libfprint-2.so.2" ]; then
 fi
 echo ""
 
+# ---- Step 5b: Install update guard (survives system upgrades) ----
+# Fixes the most-reported community complaint: "a system update overwrote
+# libfprint and broke fingerprint." A package-manager hook runs after every
+# transaction; if our patched driver is no longer the active one, it rebuilds.
+echo "[5b/8] Installing update guard (re-applies driver after system updates)..."
+# Do this as soon as the driver is installed and cached, before anything else
+# that can fail: users rely on the guard most, and an abort further down used to
+# leave a working driver with no protection from system updates (issue #3).
+# Guard + hooks live in helpers/ (shared with reinstall.sh). Since v2.1.0 the
+# guard also detects a driver stranded by an OpenCV major upgrade (issue #2)
+# and the pacman/dnf hooks fire on opencv transactions too.
+source "$SCRIPT_DIR/helpers/install-guard.sh"
+if install_update_guard_and_hooks "$PKG_FAMILY" "$LOG_FILE"; then
+    sudo rm -f /var/lib/cs9711-fingerprint/BROKEN 2>/dev/null || true
+    ok "Update guard installed at /usr/local/bin/cs9711-update-guard"
+    case "$PKG_FAMILY" in
+        apt)    ok "APT hook installed — driver survives 'apt upgrade'" ;;
+        dnf)    ok "dnf hook installed — fires on libfprint AND opencv updates" ;;
+        pacman) ok "pacman hook installed — fires on libfprint AND opencv updates" ;;
+        zypper) warn "openSUSE: no auto-hook wired — run ./reinstall.sh after a libfprint/OpenCV update" ;;
+    esac
+else
+    warn "Update guard not installed — run ./reinstall.sh after system updates"
+fi
+echo ""
+
 # ---- Step 6: Restart fprintd and verify ----
 echo "[6/8] Restarting fingerprint service..."
 sudo systemctl restart fprintd
@@ -619,26 +673,6 @@ if [ "$PKG_FAMILY" = "zypper" ] && [ "$(id -u)" -ne 0 ] \
 fi
 echo ""
 
-# ---- Step 7b: Install update guard (survives system upgrades) ----
-# Fixes the most-reported community complaint: "a system update overwrote
-# libfprint and broke fingerprint." A package-manager hook runs after every
-# transaction; if our patched driver is no longer the active one, it rebuilds.
-echo "[7b/8] Installing update guard (re-applies driver after system updates)..."
-# Guard + hooks live in helpers/ (shared with reinstall.sh). Since v2.1.0 the
-# guard also detects a driver stranded by an OpenCV major upgrade (issue #2)
-# and the pacman/dnf hooks fire on opencv transactions too.
-source "$SCRIPT_DIR/helpers/install-guard.sh"
-install_update_guard_and_hooks "$PKG_FAMILY" "$LOG_FILE"
-sudo rm -f /var/lib/cs9711-fingerprint/BROKEN 2>/dev/null || true
-ok "Update guard installed at /usr/local/bin/cs9711-update-guard"
-case "$PKG_FAMILY" in
-    apt)    ok "APT hook installed — driver survives 'apt upgrade'" ;;
-    dnf)    ok "dnf hook installed — fires on libfprint AND opencv updates" ;;
-    pacman) ok "pacman hook installed — fires on libfprint AND opencv updates" ;;
-    zypper) warn "openSUSE: no auto-hook wired — run ./reinstall.sh after a libfprint/OpenCV update" ;;
-esac
-echo ""
-
 # ---- Step 8: Install GUI Manager ----
 echo "[8/8] Installing GUI Manager..."
 
@@ -683,7 +717,7 @@ echo "  Search 'CS9711' or 'Fingerprint Manager' to open it anytime."
 echo ""
 echo "  Quick start:"
 echo "    1. fprintd-enroll          (15 touches to register your finger)"
-echo "    2. fprintd-verify          (test it works)"
+echo "    2. fprintd-verify -f any   (test it works)"
 echo "    3. Super+Space on lock screen to use fingerprint login"
 echo ""
 echo "  Or do everything from the GUI — launching now..."

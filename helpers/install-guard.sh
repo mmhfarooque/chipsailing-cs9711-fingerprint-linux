@@ -25,10 +25,13 @@ install_update_guard_and_hooks() {
 
     if [ ! -f "$guard_src" ]; then
         echo "  [WARN] guard source missing ($guard_src) — skipping guard refresh"
-        return 0
+        return 1
     fi
-    sudo install -m 0755 "$guard_src" "$guard_bin"
-    sudo sed -i "s|__LOG__|$logf|g" "$guard_bin"
+    # Fresh Ubuntu/Kubuntu installs may have no /usr/local/bin (issue #14).
+    # Only create it if missing: install -d would reset an existing folder's mode.
+    [ -d "${guard_bin%/*}" ] || sudo install -d -m 0755 "${guard_bin%/*}" || return 1
+    sudo install -m 0755 "$guard_src" "$guard_bin" || return 1
+    sudo sed -i "s|__LOG__|$logf|g" "$guard_bin" || return 1
 
     case "$family" in
         apt)
