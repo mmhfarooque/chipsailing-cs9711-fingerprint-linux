@@ -8,14 +8,15 @@ Stock `libfprint` does **not** support this chip. This project automates the ent
 
 ## What's New in v2.3.3
 
-By [@gavindi](https://github.com/gavindi) (#17):
+By [@gavindi](https://github.com/gavindi) (#17), with fixes for issues #5, #6, #11, #14, #15 and #16:
 
 - **Login security:** the `.deb` puts fingerprint after the disabled-login and root checks, and switching fingerprint off in the GUI no longer leaves a fingerprint-only login without a credential check.
 - **GUI:** finger grid, delete a single finger, and an image that fills in as you enroll.
 - **Lock screen:** works on Cinnamon 6.8 and later (Linux Mint 27).
 
-### Also new since v2.3.0
+> **Turned fingerprint off in the app before 2.3.3?** After updating, open the app and flip any switch under "Where to Use Fingerprint" once. That repairs login files the old off switch left without a credential check.
 
+### New in v2.3.0
 
 - **openSUSE:** fingerprint can now work for `sudo` and admin prompts, with [one opt-in command](#opensuse-fingerprint-for-sudo-and-admin-prompts).
 - **Omarchy Shell:** lock-screen support, by [@kazuhidet](https://github.com/kazuhidet) (#13).
