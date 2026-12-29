@@ -257,6 +257,11 @@ and uses `/etc/pam.d/cinnamon` instead of `cinnamon-screensaver`. It asks for th
 fingerprint first and shows the password field only when that times out, so the
 timeout for this service is at most 10 seconds, whatever you set in the GUI.
 
+**Password login takes 30 seconds?** This is not a driver fault. On login screens
+that ask for the fingerprint first (such as SDDM on KDE), a typed password waits
+until the fingerprint step times out. Lower the timeout in the GUI, for example to
+5 seconds, and click **Apply PAM Settings** (#12).
+
 **Omarchy Shell:** the installer and GUI's **Lock screen** switch configure
 `/etc/pam.d/omarchy-lock-fingerprint` when Omarchy Shell is installed or its
 password PAM service exists. This dedicated service uses `required pam_fprintd.so`
