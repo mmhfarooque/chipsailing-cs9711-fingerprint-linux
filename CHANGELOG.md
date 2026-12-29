@@ -7,7 +7,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [2.3.0] - 2026-12-29
+
+**openSUSE `sudo`, Omarchy Shell, and three community fixes.** Install-tested in clean VMs of openSUSE Tumbleweed, Fedora 45, Ubuntu 26.04 and Arch (without a scanner attached).
+
 
 ### Added
 - **openSUSE: fingerprint for `sudo` and admin prompts.** openSUSE authenticates root there (`Defaults targetpw`), so the user's fingerprint was never tried. New opt-in `helpers/opensuse-sudo.sh` (with `--check` and `--undo`) sets up the distro's `sudo-policy-wheel-auth-self`, and `install.sh` offers it.
@@ -16,6 +19,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - `install.sh` / `reinstall.sh` no longer stop silently before installing the update guard when `/usr/local` contains an unreadable directory, by @popy2k14 (#4, issue #3).
 - The Arch package replaces the stock `libfprint` instead of conflicting with it, by @thankarezos (#10), and builds on a clean system (`glib2-devel` was missing from `makedepends`).
+
+### Known issue
+- **The `.deb` places fingerprint too early in the login files on Debian/Ubuntu** (reported and fixed by @gavindi in their fork). A successful touch can skip the disabled-login (`pam_nologin`) and root checks of the display manager. This release therefore ships without packages; use `./install.sh`, which places the line correctly.
 
 ## [2.2.5] - 2026-08-08
 

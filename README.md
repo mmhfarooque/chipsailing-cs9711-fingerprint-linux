@@ -1,8 +1,26 @@
 # Chipsailing CS9711 Fingerprint Scanner — Linux Driver Installer
 
+**Current version: 2.3.0** (29 December 2026) · [What's new](#whats-new-in-v230) · [Full changelog](CHANGELOG.md)
+
 One-command installer for the **Chipsailing CS9711** USB fingerprint scanner on Linux.
 
 Stock `libfprint` does **not** support this chip. This project automates the entire setup: detecting your distro, installing dependencies, cloning the community driver, applying patches, building, installing, and configuring PAM — so your fingerprint works for login, lock screen, and sudo.
+
+## What's New in v2.3.0
+
+- **openSUSE:** fingerprint can now work for `sudo` and admin prompts, with [one opt-in command](#opensuse-fingerprint-for-sudo-and-admin-prompts).
+- **Omarchy Shell:** lock-screen support, by [@kazuhidet](https://github.com/kazuhidet) (#13).
+- **Installer:** no longer stops silently when `/usr/local` has an unreadable folder, by [@popy2k14](https://github.com/popy2k14) (#4).
+- **Arch package:** replaces the stock `libfprint` cleanly, by [@thankarezos](https://github.com/thankarezos) (#10), and builds on a clean system.
+- Install-tested on openSUSE Tumbleweed, Fedora 45, Ubuntu 26.04 and Arch.
+
+**Already installed?** Update with:
+
+```bash
+cd chipsailing-cs9711-fingerprint-linux
+git pull
+./install.sh
+```
 
 ## Supported Hardware
 
@@ -50,7 +68,7 @@ If `lsusb | grep 2541:0236` shows nothing, check your USB connection first.
 |---------------|-----------|-----------------|
 | **Ubuntu / Kubuntu / Debian** | Ubuntu 24.04, **26.04 LTS**, Kubuntu 26.04 (Plasma 6.6.4, reference HW), Debian 12+ / **13 Trixie** | apt |
 | **Linux Mint / Pop!_OS** | **Mint 22**, Mint 21+, Pop 22.04+ | apt |
-| **Fedora / RHEL** | **Fedora 44** (+ Rawhide/F45), RHEL 9+ | dnf |
+| **Fedora / RHEL** | **Fedora 45**, 44, RHEL 9+ | dnf |
 | **Arch / Manjaro** | Arch, Manjaro, EndeavourOS | pacman |
 | **openSUSE** | Tumbleweed, Leap 15.5+ | zypper |
 
@@ -121,7 +139,9 @@ After setup, you can manage everything from the GUI — enrollment, retry delay,
 
 ## Install via .deb Package (Ubuntu / Debian / Mint / Pop!_OS)
 
-Pre-built `.deb` packages are available in [Releases](https://github.com/mmhfarooque/chipsailing-cs9711-fingerprint-linux/releases), or build your own:
+> ⚠️ **Use `./install.sh` instead for now.** The `.deb` (v2.2.4 and earlier, or built from this repo) places fingerprint too early in the login files, so a successful touch can skip the disabled-login and root checks. A fix is planned; v2.3.0 ships without packages. If you installed the `.deb`: `sudo apt remove cs9711-fingerprint`, delete the `# cs9711-managed` lines in `/etc/pam.d/`, then run `./install.sh`.
+
+To build your own:
 
 ```bash
 # Install build dependencies first
@@ -134,7 +154,7 @@ chmod +x packaging/deb/build-deb.sh
 ./packaging/deb/build-deb.sh
 
 # Install it
-sudo apt install ./cs9711-fingerprint_1.0.0_amd64.deb
+sudo apt install ./cs9711-fingerprint_*_amd64.deb
 ```
 
 Remove: `sudo apt remove cs9711-fingerprint`
@@ -147,10 +167,10 @@ chmod +x packaging/rpm/build-rpm.sh
 ./packaging/rpm/build-rpm.sh
 
 # Install (Fedora/RHEL)
-sudo dnf install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-1.0.0-1.*.rpm
+sudo dnf install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-2.*.rpm
 
 # Install (openSUSE)
-sudo zypper install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-1.0.0-1.*.rpm
+sudo zypper install ~/rpmbuild/RPMS/x86_64/cs9711-fingerprint-2.*.rpm
 ```
 
 ## Install via PKGBUILD (Arch / Manjaro / EndeavourOS)
@@ -290,6 +310,7 @@ KWallet has the same problem in reverse: it is opened by a PAM module that captu
 ├── patches/
 │   └── cs9711-retry-delay-1500ms.patch
 ├── helpers/
+│   ├── opensuse-sudo.sh         # openSUSE: fingerprint for sudo (opt-in)
 │   └── set-empty-keyring-password.py
 ├── packaging/
 │   ├── deb/
@@ -313,7 +334,7 @@ KWallet has the same problem in reverse: it is opened by a PAM module that captu
 | `No devices available` | Check USB connection. Run `sudo ldconfig`. Run `lsusb \| grep 2541`. |
 | Scanner in `lsusb` but not in `fprintd` after a distro OpenCV upgrade | The driver can no longer load (`ldd` on the patched `libfprint-2.so.2` shows `not found` OpenCV libs). Run `./reinstall.sh` — v2.1.0+ relinks against the new OpenCV. The GUI shows this state as *BROKEN — missing libopencv_…* |
 | `verify-no-match` | Old enrollment data. Run `fprintd-delete $(whoami) && fprintd-enroll`. |
-| System update broke it | Run `./reinstall.sh` or reinstall the .deb/.rpm package. |
+| System update broke it | Run `./reinstall.sh`, or reinstall the .rpm package. |
 | Scanner not detected | If plugged into a keyboard's USB port, the keyboard **must be connected via USB cable** (not Bluetooth/wireless). See USB Connection Requirement above. |
 | Burns through retries | Check patch: `grep CS9711_DEFAULT_RESET_SLEEP` in `cs9711.c` should show `1500`. |
 | Unsupported distro | Install dependencies manually (see source), then run `install.sh`. |

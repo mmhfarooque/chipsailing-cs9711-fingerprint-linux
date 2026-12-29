@@ -1,5 +1,5 @@
 Name:           cs9711-fingerprint
-Version:        2.2.5
+Version:        2.3.0
 Release:        1%{?dist}
 Summary:        Chipsailing CS9711 USB fingerprint scanner driver for Linux
 License:        LGPL-2.1-or-later AND MIT
@@ -125,6 +125,11 @@ systemctl restart fprintd 2>/dev/null || true
 /usr/local/lib*/libfprint-2.so*
 
 %changelog
+* Tue Dec 29 2026 Mahmud Farooque <farooque7@gmail.com> - 2.3.0-1
+- openSUSE: opt-in helper for fingerprint in sudo and admin prompts
+- Omarchy Shell lock-screen support; installer no longer stops silently on an
+  unreadable directory in /usr/local; Arch package replaces stock libfprint
+
 * Fri Aug 08 2026 Mahmud Farooque <farooque7@gmail.com> - 2.2.5-1
 - The post scriptlet now verifies the linker actually resolves the packaged
   driver and extends the path via /etc/ld.so.conf.d if not, matching the .deb
