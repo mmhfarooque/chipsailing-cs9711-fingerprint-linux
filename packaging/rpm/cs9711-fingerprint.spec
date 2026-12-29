@@ -1,5 +1,5 @@
 Name:           cs9711-fingerprint
-Version:        2.3.2
+Version:        2.3.3
 Release:        1%{?dist}
 Summary:        Chipsailing CS9711 USB fingerprint scanner driver for Linux
 License:        LGPL-2.1-or-later AND MIT
@@ -135,6 +135,10 @@ systemctl restart fprintd 2>/dev/null || true
 /usr/local/lib*/libfprint-2.so*
 
 %changelog
+* Tue Dec 29 2026 Gavin Graham <gavindi@gmail.com> - 2.3.3-1
+- Version sync with the project release; the 2.3.3 changes are in the GUI,
+  install.sh, the .deb and the Arch package
+
 * Wed Dec 23 2026 Gavin Graham <gavindi@gmail.com> - 2.3.2-1
 - build-rpm.sh always builds in ~/rpmbuild, where it puts the sources
 
